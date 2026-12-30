@@ -4,7 +4,7 @@
   "description": "A Discord AI assistant with provider fallback.",
   "main": "index.js",
   "scripts": {
-    "start": "node deploy-commands.js && node index.js",
+    "start": "node index.js",
     "deploy-commands": "node deploy-commands.js"
   },
   "engines": {
