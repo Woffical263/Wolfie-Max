@@ -345,7 +345,8 @@ client.on(Events.MessageCreate, async message => {
     }
   }
 
-  if (!mentioned && !addressedByName && !repliedToBot) return;
+  const hasPendingConfirmation = pendingDeletions.has(message.guild.id + ":" + message.author.id);
+  if (!mentioned && !addressedByName && !repliedToBot && !hasPendingConfirmation) return;
 
   const now = Date.now();
   const userKey = "user:" + message.author.id;
