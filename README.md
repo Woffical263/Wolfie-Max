@@ -1,6 +1,6 @@
 # Wolfie Max
 
-A Discord AI assistant with provider fallback.
+A Discord AI assistant with provider fallback and server-management tools.
 
 ## Provider order
 
@@ -13,16 +13,32 @@ A Discord AI assistant with provider fallback.
 1. Install Node.js 20 or newer.
 2. Run `npm install`.
 3. Copy `.env.example` to `.env` and fill in your private credentials.
-4. Invite the Discord application with the `bot` and `applications.commands` scopes.
-5. Run `npm run deploy-commands` once.
+4. Invite the Discord application with the `bot` and `applications.commands` scopes, granting only the permissions the bot needs.
+5. Run `npm run deploy-commands` once, or start the bot to register the slash commands.
 6. Run `npm start`.
 
 Never commit your real `.env` file or share API keys and bot tokens.
 
-## Current features
+## Features
 
 - `/ai` chat command.
-- Short-lived conversation context in memory.
+- Short-term conversation context shared within each server channel; direct messages remain private per user. This in-memory context resets when the bot restarts.
 - Groq → OpenRouter → Cloudflare provider fallback.
+- Per-server reply formatting: automatic, normal messages, or embeds.
+- Smart Autopilot with Quiet, Balanced, and Active participation modes.
+- Conversational channel and category creation, renaming, and deletion.
+- Role creation, renaming, deletion, and supported per-channel role permission changes.
+- Member timeout, kick, and ban actions with permission checks, role-hierarchy checks, and explicit confirmation.
+- Destructive moderation actions require a confirmation within 60 seconds. Ban actions do not delete message history.
 
-Conversation context currently resets when the bot restarts. Persistent storage and server-management features will be added in later steps.
+## Autopilot modes
+
+- **Quiet:** longer cooldowns and only clear questions or requests.
+- **Balanced:** selective participation when Wolfie can add value.
+- **Active:** shorter cooldowns and more conversational participation, without replying to every message.
+
+Autopilot must be enabled in a text channel by a member with Manage Server permission. Undirected Autopilot replies are conversation-only and cannot execute server-management actions. Mentions, direct replies, and pending confirmations receive priority.
+
+## Safety
+
+Wolfie Max checks the requesting member's Discord permissions and the bot's permissions before management actions. Role and member hierarchy restrictions are enforced by the application and Discord. Review the bot's role position and permissions in each server before enabling management features.
