@@ -14,7 +14,10 @@ const {
   Client,
   GatewayIntentBits,
   Events,
-  MessageFlags
+  MessageFlags,
+  REST,
+  Routes,
+  SlashCommandBuilder
 } = require("discord.js");
 const { askAI } = require("./ai/manager");
 const { SYSTEM_PROMPT } = require("./ai/prompts");
@@ -27,6 +30,20 @@ if (missing.length) {
   console.error(`[Wolfie Max] Missing environment variables: ${missing.join(", ")}`);
   process.exit(1);
 }
+
+const commands = [
+  new SlashCommandBuilder()
+    .setName("ai")
+    .setDescription("Chat with Wolfie Max")
+    .addStringOption((option) =>
+      option
+        .setName("message")
+        .setDescription("What would you like to ask?")
+        .setRequired(true)
+        .setMaxLength(1800)
+    )
+    .toJSON()
+];
 
 const client = new Client({
   intents: [GatewayIntentBits.Guilds]
@@ -88,10 +105,26 @@ client.on(Events.InteractionCreate, async (interaction) => {
   }
 });
 
-console.log("[Wolfie Max] Connecting to Discord...");
-client.login(process.env.DISCORD_TOKEN)
-  .then(() => console.log("[Wolfie Max] Discord login request sent."))
-  .catch((error) => {
-    console.error("[Wolfie Max] Discord login failed:", error);
-    process.exit(1);
-  });
+async function start() {
+  console.log("[Wolfie Max] Registering slash commands...");
+  const rest = new REST({ version: "10" }).setToken(process.env.DISCORD_TOKEN);
+
+  try {
+    const registered = await rest.put(
+      Routes.applicationCommands(process.env.CLIENT_ID),
+      { body: commands }
+    );
+    console.log(`[Wolfie Max] Successfully registered ${registered.length} global slash command(s).`);
+  } catch (error) {
+    console.error("[Wolfie Max] Slash command registration failed:", error);
+    throw error;
+  }
+
+  console.log("[Wolfie Max] Connecting to Discord...");
+  await client.login(process.env.DISCORD_TOKEN);
+}
+
+start().catch((error) => {
+  console.error("[Wolfie Max] Startup failed:", error);
+  process.exit(1);
+});
