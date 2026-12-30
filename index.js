@@ -362,7 +362,7 @@ client.on(Events.InteractionCreate, async interaction => {
     saveSettings();
     return interaction.reply({
       content: enabled
-        ? "Smart Autopilot is enabled in <#" + channel.id + ">. It responds to mentions, messages addressed to Wolfie, and direct replies to its messages, with short cooldowns."
+        ? "Smart Autopilot is enabled in <#" + channel.id + ">. It now evaluates new messages and joins when it has something useful to add. Mentions and direct replies always get priority, subject to cooldowns."
         : "Smart Autopilot is disabled.",
       flags: MessageFlags.Ephemeral
     });
