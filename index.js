@@ -103,7 +103,8 @@ loadSettings();
 const conversations = new Map();
 const MAX_HISTORY_MESSAGES = 12;
 const autopilotCooldowns = new Map();
-const AUTOPILOT_COOLDOWN_MS = 30000;
+const AUTOPILOT_USER_COOLDOWN_MS = 8000;
+const AUTOPILOT_CHANNEL_COOLDOWN_MS = 5000;
 
 client.once(Events.ClientReady, readyClient => {
   console.log("[Wolfie Max] Online as " + readyClient.user.tag);
@@ -163,7 +164,7 @@ client.on(Events.InteractionCreate, async interaction => {
     saveSettings();
     return interaction.reply({
       content: enabled
-        ? "Smart Autopilot is enabled in <#" + channel.id + ">. It responds to questions or mentions, with a 30-second cooldown between replies."
+        ? "Smart Autopilot is enabled in <#" + channel.id + ">. It responds to mentions, messages addressed to Wolfie, and direct replies to its messages, with short cooldowns."
         : "Smart Autopilot is disabled.",
       flags: MessageFlags.Ephemeral
     });
@@ -192,21 +193,47 @@ client.on(Events.InteractionCreate, async interaction => {
 });
 
 client.on(Events.MessageCreate, async message => {
-  if (!message.guild || message.author.bot || !message.content) return;
+  if (!message.guild || message.author.bot || !message.content.trim()) return;
   const settings = getSettings(message.guild.id);
   if (!settings.autopilotChannelId || message.channel.id !== settings.autopilotChannelId) return;
 
+  // Only join conversations clearly directed at Wolfie Max.
   const mentioned = message.mentions.has(client.user);
-  const looksLikeQuestion = message.content.trim().endsWith("?") || /\b(wolfie|max)\b/i.test(message.content);
-  if (!mentioned && !looksLikeQuestion) return;
+  const addressedByName = /^(?:hey\s+)?wolfie(?:\s+max)?[,:]?(?:\s|$)/i.test(message.content.trim());
+  let repliedToBot = false;
+  let repliedMessage = null;
+
+  if (message.reference?.messageId) {
+    try {
+      repliedMessage = await message.channel.messages.fetch(message.reference.messageId);
+      repliedToBot = repliedMessage.author.id === client.user.id;
+    } catch (error) {
+      console.warn("[Wolfie Max] Could not fetch replied-to message:", error.message);
+    }
+  }
+
+  if (!mentioned && !addressedByName && !repliedToBot) return;
 
   const now = Date.now();
-  const lastReply = autopilotCooldowns.get(message.channel.id) || 0;
-  if (now - lastReply < AUTOPILOT_COOLDOWN_MS) return;
-  autopilotCooldowns.set(message.channel.id, now);
+  const userKey = "user:" + message.author.id;
+  const channelKey = "channel:" + message.channel.id;
+  if (now - (autopilotCooldowns.get(userKey) || 0) < AUTOPILOT_USER_COOLDOWN_MS ||
+      now - (autopilotCooldowns.get(channelKey) || 0) < AUTOPILOT_CHANNEL_COOLDOWN_MS) return;
 
-  const prompt = message.content.replace(new RegExp("<@!?" + client.user.id + ">", "g"), "").trim();
+  let prompt = message.content
+    .replace(new RegExp("<@!?" + client.user.id + ">", "g"), "")
+    .replace(/^(?:hey\s+)?wolfie(?:\s+max)?[,:]?\s*/i, "")
+    .trim();
+
+  // Supply the message being replied to so follow-ups like "why?" make sense.
+  if (repliedToBot && repliedMessage?.content) {
+    prompt = "The user is replying directly to your previous message. Your previous message was:\n" +
+      repliedMessage.content.slice(0, 1200) + "\n\nTheir reply: " + (prompt || message.content);
+  }
   if (!prompt) return;
+
+  autopilotCooldowns.set(userKey, now);
+  autopilotCooldowns.set(channelKey, now);
 
   try {
     await message.channel.sendTyping();
