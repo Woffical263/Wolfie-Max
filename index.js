@@ -101,7 +101,7 @@ const client = new Client({
 loadSettings();
 
 
-const pendingDeletions = new Map();
+const pendingActions = new Map();
 
 function parseJsonObject(value) {
   const cleaned = value.trim().replace(/^\x60{3}(?:json)?\s*/i, "").replace(/\s*\x60{3}$/, "");
@@ -117,22 +117,20 @@ async function classifyManagementRequest(guild, prompt) {
     .map(channel => ({ name: channel.name, type: channel.type === ChannelType.GuildCategory ? "category" : channel.type === ChannelType.GuildVoice ? "voice" : "text" }))
     .slice(0, 100);
 
+  const roleList = guild.roles.cache.filter(role => role.id !== guild.id).map(role => role.name).slice(0, 100);
   const result = await askAI([
-    {
-      role: "system",
-      content: [
-        "You classify explicit Discord server-management requests for Wolfie Max.",
-        "Return exactly one JSON object and no markdown.",
-        "Allowed actions: none, create_text_channel, create_voice_channel, create_category, rename_channel, delete_channel.",
-        "Only select a management action when the user clearly asks to perform it. Questions, explanations, and hypothetical requests must be none.",
-        'JSON shape: {"action":string,"name":string|null,"target":string|null,"parent":string|null}.',
-        "For create actions, name is the new channel/category name and parent is an optional existing category name.",
-        "For rename_channel and delete_channel, target is the existing channel name. Use target=this for the current channel only when the user clearly means this channel.",
-        "If required details are missing, keep the action and set missing fields to null.",
-        "Never invent channel names. Available channels are supplied by the user."
-      ].join(" ")
-    },
-    { role: "user", content: "Available channels and categories: " + JSON.stringify(channelList) + "\nRequest: " + prompt }
+    { role: "system", content: [
+      "Classify explicit Discord management requests. Return exactly one JSON object, no markdown.",
+      "Actions: none, create_text_channel, create_voice_channel, create_category, rename_channel, delete_channel, create_role, rename_role, delete_role, set_channel_role_permission.",
+      'JSON: {"action":string,"name":string|null,"target":string|null,"parent":string|null,"role":string|null,"permission":string|null,"value":string|null}.',
+      "Only act on clear requests, not questions or hypotheticals.",
+      "Create channel/category uses name and optional parent. Channel rename/delete uses target. Role create uses name. Role rename/delete uses target and rename also new name.",
+      "Channel role permission uses target channel, role name, permission and value allow/deny.",
+      "Allowed channel permissions: ViewChannel, SendMessages, ReadMessageHistory, AddReactions, AttachFiles, EmbedLinks, ManageMessages, Connect, Speak, UseVAD.",
+      "Never set server-wide role permissions or dangerous permissions such as Administrator, ManageGuild, ManageRoles, ManageChannels, BanMembers, KickMembers.",
+      "Use only exact names from the supplied lists. Missing values are null."
+    ].join(" ") },
+    { role: "user", content: "Channels: " + JSON.stringify(channelList) + "\nRoles: " + JSON.stringify(roleList) + "\nRequest: " + prompt }
   ]);
   return parseJsonObject(result.text);
 }
@@ -147,29 +145,41 @@ function findGuildChannel(guild, name, allowedTypes) {
 }
 
 async function processUserRequest(target, guild, userId, prompt, member, currentChannel) {
-  const pendingKey = guild ? guild.id + ":" + userId : null;
-  if (pendingKey && pendingDeletions.has(pendingKey)) {
-    const pending = pendingDeletions.get(pendingKey);
-    if (Date.now() > pending.expiresAt) pendingDeletions.delete(pendingKey);
+  const key = guild ? guild.id + ":" + userId : null;
+  if (key && pendingActions.has(key)) {
+    const pending = pendingActions.get(key);
+    if (Date.now() > pending.expiresAt) pendingActions.delete(key);
     else if (/^(yes|y|confirm|do it|go ahead)$/i.test(prompt.trim())) {
-      pendingDeletions.delete(pendingKey);
-      if (!member?.permissions?.has(PermissionFlagsBits.ManageChannels)) {
-        return { text: "I can't delete that channel because you need the Manage Channels permission." };
+      pendingActions.delete(key);
+      if (!member?.permissions?.has(pending.requiredPermission)) return { text: "You don't have permission to confirm that change." };
+      const bot = await guild.members.fetchMe();
+      if (!bot.permissions.has(pending.requiredPermission)) return { text: "I don't have the required Discord permission." };
+      if (pending.kind === "delete_channel") {
+        const channel = await guild.channels.fetch(pending.channelId).catch(() => null);
+        if (!channel) return { text: "That channel no longer exists." };
+        await channel.delete("Confirmed through Wolfie Max by " + userId);
+        return { text: "Done — deleted **" + pending.label + "**." };
       }
-      const botMember = await guild.members.fetchMe();
-      if (!botMember.permissions.has(PermissionFlagsBits.ManageChannels)) {
-        return { text: "I don't have the Manage Channels permission, so I can't delete channels." };
+      if (pending.kind === "delete_role") {
+        const role = await guild.roles.fetch(pending.roleId).catch(() => null);
+        if (!role) return { text: "That role no longer exists." };
+        if (role.managed || role.position >= bot.roles.highest.position) return { text: "I can't manage that role because it is managed or above my highest role." };
+        await role.delete("Confirmed through Wolfie Max by " + userId);
+        return { text: "Done — deleted the **" + pending.label + "** role." };
       }
-      const channel = await guild.channels.fetch(pending.channelId).catch(() => null);
-      if (!channel) return { text: "That channel no longer exists, so I didn't delete anything." };
-      await channel.delete("Confirmed by the requesting member through Wolfie Max");
-      return { text: "Done — I deleted **" + pending.channelName + "**." };
+      if (pending.kind === "channel_permission") {
+        const channel = await guild.channels.fetch(pending.channelId).catch(() => null);
+        const role = await guild.roles.fetch(pending.roleId).catch(() => null);
+        if (!channel || !role) return { text: "The channel or role no longer exists." };
+        if (role.managed || role.position >= bot.roles.highest.position) return { text: "I can't edit that role because it is managed or above my highest role." };
+        await channel.permissionOverwrites.edit(role, { [pending.permission]: pending.value === "allow" }, { reason: "Confirmed through Wolfie Max by " + userId });
+        return { text: "Done — **" + pending.permission + "** is now **" + pending.value + "** for **" + role.name + "** in <#" + channel.id + ">." };
+      }
     } else if (/^(no|n|cancel|never mind|nevermind)$/i.test(prompt.trim())) {
-      pendingDeletions.delete(pendingKey);
-      return { text: "Cancelled. I didn't delete anything." };
+      pendingActions.delete(key);
+      return { text: "Cancelled. Nothing was changed." };
     }
   }
-
   if (!guild) {
     const result = await getAIReply(null, userId, prompt);
     return { text: result.text };
@@ -178,60 +188,87 @@ async function processUserRequest(target, guild, userId, prompt, member, current
   let plan = null;
   try { plan = await classifyManagementRequest(guild, prompt); }
   catch (error) { console.warn("[Wolfie Max] Management intent check failed:", error.message); }
-
   const action = plan?.action;
-  if (!["create_text_channel", "create_voice_channel", "create_category", "rename_channel", "delete_channel"].includes(action)) {
+  const channelActions = ["create_text_channel", "create_voice_channel", "create_category", "rename_channel", "delete_channel"];
+  const roleActions = ["create_role", "rename_role", "delete_role"];
+  const permissionAction = action === "set_channel_role_permission";
+  if (![...channelActions, ...roleActions, "set_channel_role_permission"].includes(action)) {
     const result = await getAIReply(guild.id, userId, prompt);
     return { text: result.text };
   }
+  const required = roleActions.includes(action) ? PermissionFlagsBits.ManageRoles : PermissionFlagsBits.ManageChannels;
+  if (!member?.permissions?.has(required)) return { text: "You need **" + (required === PermissionFlagsBits.ManageRoles ? "Manage Roles" : "Manage Channels") + "** permission to do that." };
+  const bot = await guild.members.fetchMe();
+  if (!bot.permissions.has(required)) return { text: "I need **" + (required === PermissionFlagsBits.ManageRoles ? "Manage Roles" : "Manage Channels") + "** permission to do that." };
 
-  if (!member?.permissions?.has(PermissionFlagsBits.ManageChannels)) {
-    return { text: "I can't make that server change because you need the **Manage Channels** permission." };
-  }
-  const botMember = await guild.members.fetchMe();
-  if (!botMember.permissions.has(PermissionFlagsBits.ManageChannels)) {
-    return { text: "I need the **Manage Channels** permission to do that. Please ask a server administrator to grant it." };
-  }
-
-  if (action === "create_text_channel" || action === "create_voice_channel" || action === "create_category") {
+  if (["create_text_channel", "create_voice_channel", "create_category"].includes(action)) {
     const name = typeof plan.name === "string" ? plan.name.trim() : "";
-    if (!name) return { text: "Sure — what should I name the new " + (action === "create_category" ? "category" : "channel") + "?" };
-    if (name.length > 100) return { text: "That name is too long. Discord channel and category names must be 100 characters or fewer." };
-
-    let parent = null;
+    if (!name) return { text: "What should I name the new channel or category?" };
+    if (name.length > 100) return { text: "That name is too long." };
+    let parent;
     if (plan.parent) {
       const category = findGuildChannel(guild, plan.parent, [ChannelType.GuildCategory]);
-      if (!category) return { text: "I couldn't find a category named **" + String(plan.parent).slice(0, 100) + "**. Please check the name and try again." };
+      if (!category) return { text: "I couldn't find that category." };
       parent = category.id;
     }
-    const type = action === "create_category" ? ChannelType.GuildCategory
-      : action === "create_voice_channel" ? ChannelType.GuildVoice : ChannelType.GuildText;
-    const created = await guild.channels.create({
-      name,
-      type,
-      ...(parent && type !== ChannelType.GuildCategory ? { parent } : {}),
-      reason: "Requested through Wolfie Max by " + userId
-    });
-    return { text: "Done — I created " + (type === ChannelType.GuildCategory ? "the category " : "the channel ") + "<#" + created.id + ">." };
+    const type = action === "create_category" ? ChannelType.GuildCategory : action === "create_voice_channel" ? ChannelType.GuildVoice : ChannelType.GuildText;
+    const created = await guild.channels.create({ name, type, ...(parent && type !== ChannelType.GuildCategory ? { parent } : {}), reason: "Requested through Wolfie Max by " + userId });
+    return { text: "Done — created " + (type === ChannelType.GuildCategory ? "category **" + created.name + "**." : "channel <#" + created.id + ">.") };
   }
 
-  const targetName = plan.target === "this" ? currentChannel?.id : plan.target;
-  const channel = findGuildChannel(guild, targetName, [ChannelType.GuildText, ChannelType.GuildVoice, ChannelType.GuildCategory]);
-  if (!channel) return { text: "I couldn't identify that channel. Please give me its exact name." };
+  if (action === "create_role") {
+    const name = typeof plan.name === "string" ? plan.name.trim() : "";
+    if (!name) return { text: "What should I name the new role?" };
+    if (name.length > 100) return { text: "Role names must be 100 characters or fewer." };
+    const role = await guild.roles.create({ name, reason: "Requested through Wolfie Max by " + userId });
+    return { text: "Done — created the **" + role.name + "** role." };
+  }
 
+  if (["rename_role", "delete_role"].includes(action)) {
+    const wanted = typeof plan.target === "string" ? plan.target.trim() : "";
+    const role = guild.roles.cache.find(r => r.name.toLowerCase() === wanted.toLowerCase() || r.id === wanted);
+    if (!role) return { text: "I couldn't find that role. Please give me its exact name." };
+    if (role.managed || role.position >= bot.roles.highest.position || role.position >= member.roles.highest.position) return { text: "I can't manage that role because it is managed or at/above your or my highest role." };
+    if (action === "rename_role") {
+      const name = typeof plan.name === "string" ? plan.name.trim() : "";
+      if (!name) return { text: "What should I rename **" + role.name + "** to?" };
+      if (name.length > 100) return { text: "Role names must be 100 characters or fewer." };
+      const old = role.name;
+      await role.setName(name, "Requested through Wolfie Max by " + userId);
+      return { text: "Done — renamed **" + old + "** to **" + role.name + "**." };
+    }
+    pendingActions.set(key, { kind: "delete_role", roleId: role.id, label: role.name, requiredPermission: required, expiresAt: Date.now() + 60000 });
+    return { text: "Deleting **" + role.name + "** is permanent. Reply **yes** within 60 seconds to confirm, or **no** to cancel. Nothing has been deleted." };
+  }
+
+  if (permissionAction) {
+    const wantedChannel = plan.target === "this" ? currentChannel?.id : plan.target;
+    const channel = findGuildChannel(guild, wantedChannel, [ChannelType.GuildText, ChannelType.GuildVoice, ChannelType.GuildCategory]);
+    if (!channel) return { text: "Which channel should I update? Please give its exact name." };
+    const wantedRole = typeof plan.role === "string" ? plan.role.trim() : "";
+    const role = guild.roles.cache.find(r => r.name.toLowerCase() === wantedRole.toLowerCase() || r.id === wantedRole);
+    if (!role) return { text: "Which existing role should this apply to? Please give its exact name." };
+    if (role.managed || role.position >= bot.roles.highest.position || role.position >= member.roles.highest.position) return { text: "I can't edit that role because it is managed or at/above your or my highest role." };
+    const allowed = ["ViewChannel", "SendMessages", "ReadMessageHistory", "AddReactions", "AttachFiles", "EmbedLinks", "ManageMessages", "Connect", "Speak", "UseVAD"];
+    if (!allowed.includes(plan.permission) || !["allow", "deny"].includes(plan.value)) return { text: "I can edit supported channel permissions. Tell me the exact permission and whether to allow or deny it." };
+    pendingActions.set(key, { kind: "channel_permission", channelId: channel.id, roleId: role.id, permission: plan.permission, value: plan.value, requiredPermission: required, expiresAt: Date.now() + 60000 });
+    return { text: "Confirm: **" + plan.value + "** **" + plan.permission + "** for **" + role.name + "** in <#" + channel.id + ">? Reply **yes** within 60 seconds, or **no** to cancel. Nothing has changed yet." };
+  }
+
+  const wanted = plan.target === "this" ? currentChannel?.id : plan.target;
+  const channel = findGuildChannel(guild, wanted, [ChannelType.GuildText, ChannelType.GuildVoice, ChannelType.GuildCategory]);
+  if (!channel) return { text: "I couldn't identify that channel. Please give its exact name." };
   if (action === "rename_channel") {
-    const newName = typeof plan.name === "string" ? plan.name.trim() : "";
-    if (!newName) return { text: "What should I rename **" + channel.name + "** to?" };
-    if (newName.length > 100) return { text: "That name is too long. Discord names must be 100 characters or fewer." };
-    const oldName = channel.name;
-    await channel.setName(newName, "Requested through Wolfie Max by " + userId);
-    return { text: "Done — I renamed **" + oldName + "** to **" + channel.name + "**." };
+    const name = typeof plan.name === "string" ? plan.name.trim() : "";
+    if (!name) return { text: "What should I rename **" + channel.name + "** to?" };
+    if (name.length > 100) return { text: "Channel names must be 100 characters or fewer." };
+    const old = channel.name;
+    await channel.setName(name, "Requested through Wolfie Max by " + userId);
+    return { text: "Done — renamed **" + old + "** to **" + channel.name + "**." };
   }
-
-  pendingDeletions.set(pendingKey, { channelId: channel.id, channelName: channel.name, expiresAt: Date.now() + 60000 });
-  return { text: "Deleting **" + channel.name + "** is permanent. Reply **yes** within 60 seconds to confirm, or **no** to cancel. I haven't deleted anything." };
+  pendingActions.set(key, { kind: "delete_channel", channelId: channel.id, label: channel.name, requiredPermission: required, expiresAt: Date.now() + 60000 });
+  return { text: "Deleting **" + channel.name + "** is permanent. Reply **yes** within 60 seconds to confirm, or **no** to cancel. Nothing has been deleted." };
 }
-
 const conversations = new Map();
 const MAX_HISTORY_MESSAGES = 12;
 const autopilotCooldowns = new Map();
@@ -345,7 +382,7 @@ client.on(Events.MessageCreate, async message => {
     }
   }
 
-  const hasPendingConfirmation = pendingDeletions.has(message.guild.id + ":" + message.author.id);
+  const hasPendingConfirmation = pendingActions.has(message.guild.id + ":" + message.author.id);
   if (!mentioned && !addressedByName && !repliedToBot && !hasPendingConfirmation) return;
 
   const now = Date.now();
