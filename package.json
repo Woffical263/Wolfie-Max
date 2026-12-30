@@ -1,10 +1,10 @@
 {
   "name": "wolfie-max",
   "version": "1.0.0",
-  "description": "A Discord AI assistant with server management and provider fallback.",
+  "description": "A Discord AI assistant with provider fallback.",
   "main": "index.js",
   "scripts": {
-    "start": "node index.js",
+    "start": "node deploy-commands.js && node index.js",
     "deploy-commands": "node deploy-commands.js"
   },
   "engines": {
