@@ -100,6 +100,138 @@ const client = new Client({
 
 loadSettings();
 
+
+const pendingDeletions = new Map();
+
+function parseJsonObject(value) {
+  const cleaned = value.trim().replace(/^\x60{3}(?:json)?\s*/i, "").replace(/\s*\x60{3}$/, "");
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  if (start < 0 || end <= start) return null;
+  try { return JSON.parse(cleaned.slice(start, end + 1)); } catch { return null; }
+}
+
+async function classifyManagementRequest(guild, prompt) {
+  const channelList = guild.channels.cache
+    .filter(channel => [ChannelType.GuildText, ChannelType.GuildVoice, ChannelType.GuildCategory].includes(channel.type))
+    .map(channel => ({ name: channel.name, type: channel.type === ChannelType.GuildCategory ? "category" : channel.type === ChannelType.GuildVoice ? "voice" : "text" }))
+    .slice(0, 100);
+
+  const result = await askAI([
+    {
+      role: "system",
+      content: [
+        "You classify explicit Discord server-management requests for Wolfie Max.",
+        "Return exactly one JSON object and no markdown.",
+        "Allowed actions: none, create_text_channel, create_voice_channel, create_category, rename_channel, delete_channel.",
+        "Only select a management action when the user clearly asks to perform it. Questions, explanations, and hypothetical requests must be none.",
+        'JSON shape: {"action":string,"name":string|null,"target":string|null,"parent":string|null}.',
+        "For create actions, name is the new channel/category name and parent is an optional existing category name.",
+        "For rename_channel and delete_channel, target is the existing channel name. Use target=this for the current channel only when the user clearly means this channel.",
+        "If required details are missing, keep the action and set missing fields to null.",
+        "Never invent channel names. Available channels are supplied by the user."
+      ].join(" ")
+    },
+    { role: "user", content: "Available channels and categories: " + JSON.stringify(channelList) + "\nRequest: " + prompt }
+  ]);
+  return parseJsonObject(result.text);
+}
+
+function findGuildChannel(guild, name, allowedTypes) {
+  if (!name) return null;
+  const normalized = String(name).trim().toLowerCase();
+  return guild.channels.cache.find(channel =>
+    allowedTypes.includes(channel.type) &&
+    (channel.name.toLowerCase() === normalized || channel.id === name)
+  ) || null;
+}
+
+async function processUserRequest(target, guild, userId, prompt, member, currentChannel) {
+  const pendingKey = guild ? guild.id + ":" + userId : null;
+  if (pendingKey && pendingDeletions.has(pendingKey)) {
+    const pending = pendingDeletions.get(pendingKey);
+    if (Date.now() > pending.expiresAt) pendingDeletions.delete(pendingKey);
+    else if (/^(yes|y|confirm|do it|go ahead)$/i.test(prompt.trim())) {
+      pendingDeletions.delete(pendingKey);
+      if (!member?.permissions?.has(PermissionFlagsBits.ManageChannels)) {
+        return { text: "I can't delete that channel because you need the Manage Channels permission." };
+      }
+      const botMember = await guild.members.fetchMe();
+      if (!botMember.permissions.has(PermissionFlagsBits.ManageChannels)) {
+        return { text: "I don't have the Manage Channels permission, so I can't delete channels." };
+      }
+      const channel = await guild.channels.fetch(pending.channelId).catch(() => null);
+      if (!channel) return { text: "That channel no longer exists, so I didn't delete anything." };
+      await channel.delete("Confirmed by the requesting member through Wolfie Max");
+      return { text: "Done — I deleted **" + pending.channelName + "**." };
+    } else if (/^(no|n|cancel|never mind|nevermind)$/i.test(prompt.trim())) {
+      pendingDeletions.delete(pendingKey);
+      return { text: "Cancelled. I didn't delete anything." };
+    }
+  }
+
+  if (!guild) {
+    const result = await getAIReply(null, userId, prompt);
+    return { text: result.text };
+  }
+
+  let plan = null;
+  try { plan = await classifyManagementRequest(guild, prompt); }
+  catch (error) { console.warn("[Wolfie Max] Management intent check failed:", error.message); }
+
+  const action = plan?.action;
+  if (!["create_text_channel", "create_voice_channel", "create_category", "rename_channel", "delete_channel"].includes(action)) {
+    const result = await getAIReply(guild.id, userId, prompt);
+    return { text: result.text };
+  }
+
+  if (!member?.permissions?.has(PermissionFlagsBits.ManageChannels)) {
+    return { text: "I can't make that server change because you need the **Manage Channels** permission." };
+  }
+  const botMember = await guild.members.fetchMe();
+  if (!botMember.permissions.has(PermissionFlagsBits.ManageChannels)) {
+    return { text: "I need the **Manage Channels** permission to do that. Please ask a server administrator to grant it." };
+  }
+
+  if (action === "create_text_channel" || action === "create_voice_channel" || action === "create_category") {
+    const name = typeof plan.name === "string" ? plan.name.trim() : "";
+    if (!name) return { text: "Sure — what should I name the new " + (action === "create_category" ? "category" : "channel") + "?" };
+    if (name.length > 100) return { text: "That name is too long. Discord channel and category names must be 100 characters or fewer." };
+
+    let parent = null;
+    if (plan.parent) {
+      const category = findGuildChannel(guild, plan.parent, [ChannelType.GuildCategory]);
+      if (!category) return { text: "I couldn't find a category named **" + String(plan.parent).slice(0, 100) + "**. Please check the name and try again." };
+      parent = category.id;
+    }
+    const type = action === "create_category" ? ChannelType.GuildCategory
+      : action === "create_voice_channel" ? ChannelType.GuildVoice : ChannelType.GuildText;
+    const created = await guild.channels.create({
+      name,
+      type,
+      ...(parent && type !== ChannelType.GuildCategory ? { parent } : {}),
+      reason: "Requested through Wolfie Max by " + userId
+    });
+    return { text: "Done — I created " + (type === ChannelType.GuildCategory ? "the category " : "the channel ") + "<#" + created.id + ">." };
+  }
+
+  const targetName = plan.target === "this" ? currentChannel?.id : plan.target;
+  const channel = findGuildChannel(guild, targetName, [ChannelType.GuildText, ChannelType.GuildVoice, ChannelType.GuildCategory]);
+  if (!channel) return { text: "I couldn't identify that channel. Please give me its exact name." };
+
+  if (action === "rename_channel") {
+    const newName = typeof plan.name === "string" ? plan.name.trim() : "";
+    if (!newName) return { text: "What should I rename **" + channel.name + "** to?" };
+    if (newName.length > 100) return { text: "That name is too long. Discord names must be 100 characters or fewer." };
+    const oldName = channel.name;
+    await channel.setName(newName, "Requested through Wolfie Max by " + userId);
+    return { text: "Done — I renamed **" + oldName + "** to **" + channel.name + "**." };
+  }
+
+  pendingDeletions.set(pendingKey, { channelId: channel.id, channelName: channel.name, expiresAt: Date.now() + 60000 });
+  return { text: "Deleting **" + channel.name + "** is permanent. Reply **yes** within 60 seconds to confirm, or **no** to cancel. I haven't deleted anything." };
+}
+
 const conversations = new Map();
 const MAX_HISTORY_MESSAGES = 12;
 const autopilotCooldowns = new Map();
@@ -176,7 +308,8 @@ client.on(Events.InteractionCreate, async interaction => {
 
   await interaction.deferReply();
   try {
-    const result = await getAIReply(interaction.guildId, interaction.user.id, prompt);
+    const member = interaction.guild ? await interaction.guild.members.fetch(interaction.user.id) : null;
+    const result = await processUserRequest(interaction.channel, interaction.guild, interaction.user.id, prompt, member, interaction.channel);
     const mode = interaction.guildId ? getSettings(interaction.guildId).outputMode : "auto";
     const chunks = splitMessage(result.text, mode === "embeds" ? 4000 : 1900);
     if (mode === "embeds") {
@@ -237,7 +370,7 @@ client.on(Events.MessageCreate, async message => {
 
   try {
     await message.channel.sendTyping();
-    const result = await getAIReply(message.guild.id, message.author.id, prompt);
+    const result = await processUserRequest(message.channel, message.guild, message.author.id, prompt, message.member, message.channel);
     await sendFormattedReply(message.channel, message.guild.id, result.text);
   } catch (error) {
     console.error("[Wolfie Max] Autopilot request failed:", error.providerErrors || error.message);
