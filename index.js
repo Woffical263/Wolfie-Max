@@ -388,8 +388,10 @@ client.on(Events.MessageCreate, async message => {
   const now = Date.now();
   const userKey = "user:" + message.author.id;
   const channelKey = "channel:" + message.channel.id;
-  if (now - (autopilotCooldowns.get(userKey) || 0) < AUTOPILOT_USER_COOLDOWN_MS ||
-      now - (autopilotCooldowns.get(channelKey) || 0) < AUTOPILOT_CHANNEL_COOLDOWN_MS) return;
+  if (!hasPendingConfirmation && (
+      now - (autopilotCooldowns.get(userKey) || 0) < AUTOPILOT_USER_COOLDOWN_MS ||
+      now - (autopilotCooldowns.get(channelKey) || 0) < AUTOPILOT_CHANNEL_COOLDOWN_MS
+  )) return;
 
   let prompt = message.content
     .replace(new RegExp("<@!?" + client.user.id + ">", "g"), "")
