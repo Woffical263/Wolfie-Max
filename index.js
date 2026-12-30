@@ -1,4 +1,14 @@
+console.log("[Wolfie Max] Booting index.js...");
 require("dotenv").config();
+
+process.on("uncaughtException", (error) => {
+  console.error("[Wolfie Max] Uncaught exception:", error);
+  process.exit(1);
+});
+
+process.on("unhandledRejection", (reason) => {
+  console.error("[Wolfie Max] Unhandled rejection:", reason);
+});
 
 const {
   Client,
@@ -9,23 +19,28 @@ const {
 const { askAI } = require("./ai/manager");
 const { SYSTEM_PROMPT } = require("./ai/prompts");
 
+console.log("[Wolfie Max] Dependencies loaded.");
+
 const required = ["DISCORD_TOKEN", "CLIENT_ID"];
 const missing = required.filter((name) => !process.env[name]);
 if (missing.length) {
-  throw new Error(`Missing required environment variables: ${missing.join(", ")}`);
+  console.error(`[Wolfie Max] Missing environment variables: ${missing.join(", ")}`);
+  process.exit(1);
 }
 
 const client = new Client({
   intents: [GatewayIntentBits.Guilds]
 });
 
-// Short-lived in-memory context for the first version.
-// This resets when the bot restarts; persistent memory will be added separately.
 const conversations = new Map();
 const MAX_HISTORY_MESSAGES = 12;
 
 client.once(Events.ClientReady, (readyClient) => {
-  console.log(`Wolfie Max is online as ${readyClient.user.tag}`);
+  console.log(`[Wolfie Max] Online as ${readyClient.user.tag}`);
+});
+
+client.on(Events.Error, (error) => {
+  console.error("[Wolfie Max] Discord client error:", error);
 });
 
 client.on(Events.InteractionCreate, async (interaction) => {
@@ -66,11 +81,17 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
     await interaction.editReply(`${reply}\n\n— ${result.provider}`);
   } catch (error) {
-    console.error("AI request failed:", error.providerErrors || error.message);
+    console.error("[Wolfie Max] AI request failed:", error.providerErrors || error.message);
     await interaction.editReply(
       "I'm temporarily unable to reach an AI provider. Please try again in a little while."
     );
   }
 });
 
-client.login(process.env.DISCORD_TOKEN);
+console.log("[Wolfie Max] Connecting to Discord...");
+client.login(process.env.DISCORD_TOKEN)
+  .then(() => console.log("[Wolfie Max] Discord login request sent."))
+  .catch((error) => {
+    console.error("[Wolfie Max] Discord login failed:", error);
+    process.exit(1);
+  });
