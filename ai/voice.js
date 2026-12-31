@@ -57,9 +57,11 @@ async function transcribeAudio(wavBuffer, signal) {
 }
 
 async function slowAudio(wavBuffer) {
-  const configured = Number(process.env.GROQ_TTS_SPEED || 0.65);
-  const speed = Number.isFinite(configured) ? Math.min(1, Math.max(0.5, configured)) : 0.65;
-  if (speed >= 0.999) return wavBuffer;
+  const configuredSpeed = Number(process.env.GROQ_TTS_SPEED || 0.75);
+  const speed = Number.isFinite(configuredSpeed) ? Math.min(1, Math.max(0.5, configuredSpeed)) : 0.75;
+  const configuredPitch = Number(process.env.GROQ_TTS_PITCH || 0.92);
+  const pitch = Number.isFinite(configuredPitch) ? Math.min(1.1, Math.max(0.8, configuredPitch)) : 0.92;
+  if (speed >= 0.999 && pitch >= 0.999) return wavBuffer;
   if (!ffmpegPath) throw new Error("FFmpeg is unavailable; install the ffmpeg-static package.");
 
   return new Promise((resolve, reject) => {
@@ -67,7 +69,7 @@ async function slowAudio(wavBuffer) {
       "-hide_banner",
       "-loglevel", "error",
       "-i", "pipe:0",
-      "-filter:a", "atempo=" + speed,
+      "-filter:a", "asetrate=48000*" + pitch + ",aresample=48000,atempo=" + speed,
       "-c:a", "pcm_s16le",
       "-f", "wav",
       "pipe:1"
@@ -97,8 +99,8 @@ async function createSpeech(text) {
     },
     body: JSON.stringify({
       model: process.env.GROQ_TTS_MODEL || "canopylabs/orpheus-v1-english",
-      voice: process.env.GROQ_TTS_VOICE || "austin",
-      input: String(text).slice(0, 190),
+      voice: process.env.GROQ_TTS_VOICE || "troy",
+      input: "[calm, measured, low-pitched] " + String(text).slice(0, 155),
       response_format: "wav",
       sample_rate: 48000,
     }),
