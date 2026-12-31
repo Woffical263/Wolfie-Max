@@ -283,14 +283,14 @@ async function classifyManagementRequest(guild, prompt) {
   const result = await askAI([
     { role: "system", content: [
       "Classify explicit Discord management requests. Return exactly one JSON object, no markdown.",
-      "Actions: none, multi_step, create_text_channel, create_voice_channel, create_category, rename_channel, move_channel, delete_channel, create_role, rename_role, delete_role, assign_role, remove_role, set_channel_role_permission, timeout_member, kick_member, ban_member.",
+      "Actions: none, multi_step, create_text_channel, create_voice_channel, create_category, rename_channel, move_channel, delete_channel, create_role, rename_role, delete_role, assign_role, remove_role, set_channel_role_permission, set_role_permission, move_role, timeout_member, kick_member, ban_member.",
       'JSON: {"action":string,"name":string|null,"target":string|null,"parent":string|null,"role":string|null,"permission":string|null,"value":string|null,"duration_minutes":number|null,"reason":string|null,"steps":[{"action":string,"name":string|null,"target":string|null,"parent":string|null,"role":string|null,"permission":string|null,"value":string|null}]}.',
-      "For a clear request containing multiple server changes, use action multi_step and return 2 to 6 ordered steps. Multi-step plans may only contain create_text_channel, create_voice_channel, create_category, rename_channel, move_channel, create_role, or rename_role. Never include deletion or moderation in a multi-step plan.",
+      "For a clear request containing multiple server changes, use action multi_step and return 2 to 6 ordered steps. Multi-step plans may contain create_text_channel, create_voice_channel, create_category, rename_channel, move_channel, create_role, rename_role, move_role, and set_role_permission. Never include deletion or moderation in a multi-step plan.",
       "Only act on clear requests, not questions or hypotheticals.",
       "Create channel/category uses name and optional parent. Channel rename/delete uses target. Moving a channel uses target for the exact channel name and parent for the exact destination category name; use parent 'none' only when explicitly moving it out of a category. Role create uses name. Role rename/delete uses target and rename also new name.",
-      "Channel role permission uses target channel, role name, permission and value allow/deny. Role assignment/removal uses target as an explicit Discord user ID or mention and role as the exact existing role name.",
+      "Channel role permission uses target channel, role name, permission and value allow/deny. Server role permission uses role as exact existing role name, permission as one supported low-risk permission, and value allow/deny. Moving a role uses target as the role to move, parent as the reference role, and value above or below. Role assignment/removal uses target as an explicit Discord user ID or mention and role as the exact existing role name.",
       "Allowed channel permissions: ViewChannel, SendMessages, ReadMessageHistory, AddReactions, AttachFiles, EmbedLinks, ManageMessages, Connect, Speak, UseVAD.",
-      "Never set server-wide role permissions or dangerous permissions such as Administrator, ManageGuild, ManageRoles, ManageChannels, BanMembers, KickMembers.",
+      "Never grant Administrator, ManageGuild, ManageRoles, ManageChannels, ManageWebhooks, ManageExpressions, ManageEvents, BanMembers, KickMembers, ModerateMembers, MentionEveryone, or ViewAuditLog. Only use low-risk role permissions: ViewChannel, SendMessages, ReadMessageHistory, AddReactions, AttachFiles, EmbedLinks, Connect, Speak, UseVAD, UseApplicationCommands, CreatePublicThreads, SendMessagesInThreads, UseExternalEmojis, UseExternalStickers.",
       "Moderation actions target only a specific existing member. For timeout_member provide duration_minutes from 1 to 40320. For kick_member and ban_member, provide target and a brief reason. Never moderate the user making the request, the server owner, or the bot itself.",
       "Do not infer a member ID. The target must be a Discord user ID or a mention supplied in the request. Do not execute hypothetical or unclear requests.",
       "Use only exact names from the supplied lists. Missing values are null."
@@ -470,6 +470,43 @@ async function processUserRequest(target, guild, userId, prompt, member, current
           return { text: "Discord could not " + (pending.operation === "assign" ? "add the role" : "remove the role") + ". Error " + (error.code || error.status || "unknown") + ": " + error.message + ". Check Wolfie's **Manage Roles** permission and make sure its highest role is above the role being changed." };
         }
       }
+      if (pending.kind === "role_permission") {
+        const role = await guild.roles.fetch(pending.roleId).catch(() => null);
+        if (!role) return { text: "That role no longer exists." };
+        if (role.id === guild.id || role.managed) return { text: "I cannot edit @everyone or an integration-managed role." };
+        if (role.comparePositionTo(bot.roles.highest) >= 0) return { text: "I cannot edit that role because it is at or above Wolfie Max's highest role." };
+        if (userId !== guild.ownerId && role.comparePositionTo(member.roles.highest) >= 0) return { text: "You cannot edit that role because it is at or above your highest role." };
+        const safe = { ViewChannel: PermissionFlagsBits.ViewChannel, SendMessages: PermissionFlagsBits.SendMessages, ReadMessageHistory: PermissionFlagsBits.ReadMessageHistory, AddReactions: PermissionFlagsBits.AddReactions, AttachFiles: PermissionFlagsBits.AttachFiles, EmbedLinks: PermissionFlagsBits.EmbedLinks, Connect: PermissionFlagsBits.Connect, Speak: PermissionFlagsBits.Speak, UseVAD: PermissionFlagsBits.UseVAD, UseApplicationCommands: PermissionFlagsBits.UseApplicationCommands, CreatePublicThreads: PermissionFlagsBits.CreatePublicThreads, SendMessagesInThreads: PermissionFlagsBits.SendMessagesInThreads, UseExternalEmojis: PermissionFlagsBits.UseExternalEmojis, UseExternalStickers: PermissionFlagsBits.UseExternalStickers };
+        const flag = safe[pending.permission];
+        if (!flag || !["allow", "deny"].includes(pending.value)) return { text: "That role permission change is not supported." };
+        try {
+          await role.setPermissions(pending.value === "allow" ? role.permissions.add(flag) : role.permissions.remove(flag), "Confirmed through Wolfie Max by " + userId);
+          const verified = await guild.roles.fetch({ role: role.id, force: true });
+          if (verified.permissions.has(flag) !== (pending.value === "allow")) return { text: "Discord did not confirm the permission change. Please check the role in Server Settings." };
+          return { text: "Verified — **" + pending.permission + "** is now **" + pending.value + "** for **" + role.name + "**." };
+        } catch (error) {
+          console.error("[Wolfie Max] Role permission update failed:", { guildId: guild.id, roleId: role.id, permission: pending.permission, code: error.code, message: error.message });
+          return { text: "Discord could not update that role permission. Error " + (error.code || error.status || "unknown") + ": " + error.message };
+        }
+      }
+      if (pending.kind === "move_role") {
+        const role = await guild.roles.fetch(pending.roleId).catch(() => null);
+        const reference = await guild.roles.fetch(pending.referenceRoleId).catch(() => null);
+        if (!role || !reference) return { text: "The role or reference role no longer exists." };
+        if (role.id === guild.id || reference.id === guild.id || role.managed || reference.managed) return { text: "I cannot move @everyone or integration-managed roles." };
+        if (role.id === reference.id) return { text: "A role cannot be moved relative to itself." };
+        if (role.comparePositionTo(bot.roles.highest) >= 0 || reference.comparePositionTo(bot.roles.highest) >= 0) return { text: "Both roles must be below Wolfie Max's highest role." };
+        if (userId !== guild.ownerId && (role.comparePositionTo(member.roles.highest) >= 0 || reference.comparePositionTo(member.roles.highest) >= 0)) return { text: "Both roles must be below your highest role." };
+        try {
+          await role.setPosition(reference.position + (pending.direction === "above" ? 1 : 0), { reason: "Confirmed through Wolfie Max by " + userId });
+          const verified = await guild.roles.fetch({ role: role.id, force: true });
+          const placed = pending.direction === "above" ? verified.comparePositionTo(reference) > 0 : verified.comparePositionTo(reference) < 0;
+          return placed ? { text: "Verified — moved **" + role.name + "** " + pending.direction + " **" + reference.name + "**." } : { text: "Discord accepted the role reorder, but the final order could not be verified. Check Server Settings → Roles." };
+        } catch (error) {
+          console.error("[Wolfie Max] Role reorder failed:", { guildId: guild.id, roleId: role.id, referenceRoleId: reference.id, code: error.code, message: error.message });
+          return { text: "Discord could not reorder those roles. Error " + (error.code || error.status || "unknown") + ": " + error.message };
+        }
+      }
       if (pending.kind === "channel_permission") {
         const channel = await guild.channels.fetch(pending.channelId).catch(() => null);
         const role = await guild.roles.fetch(pending.roleId).catch(() => null);
@@ -528,21 +565,21 @@ async function processUserRequest(target, guild, userId, prompt, member, current
   }
   let action = plan?.action;
   const channelActions = ["create_text_channel", "create_voice_channel", "create_category", "rename_channel", "move_channel", "delete_channel"];
-  const roleActions = ["create_role", "rename_role", "delete_role", "assign_role", "remove_role"];
+  const roleActions = ["create_role", "rename_role", "delete_role", "assign_role", "remove_role", "set_role_permission", "move_role"];
   const moderationActions = ["timeout_member", "kick_member", "ban_member"];
   const supportedActions = [...channelActions, ...roleActions, ...moderationActions, "set_channel_role_permission"];
   if (action === "multi_step") {
-    const allowed = ["create_text_channel", "create_voice_channel", "create_category", "rename_channel", "move_channel", "create_role", "rename_role"];
+    const allowed = ["create_text_channel", "create_voice_channel", "create_category", "rename_channel", "move_channel", "create_role", "rename_role", "move_role", "set_role_permission"];
     const steps = Array.isArray(plan.steps) ? plan.steps : [];
     if (steps.length < 2 || steps.length > 6 || steps.some(step => !step || !allowed.includes(step.action))) return { text: "I couldn't safely build that plan. Multi-step tasks currently support 2 to 6 channel, category, and role setup changes. Deletion and moderation must be requested separately." };
     const needsChannels = steps.some(step => ["create_text_channel", "create_voice_channel", "create_category", "rename_channel", "move_channel"].includes(step.action));
-    const needsRoles = steps.some(step => ["create_role", "rename_role"].includes(step.action));
+    const needsRoles = steps.some(step => ["create_role", "rename_role", "move_role", "set_role_permission"].includes(step.action));
     if (needsChannels && !member?.permissions?.has(PermissionFlagsBits.ManageChannels)) return { text: "You need **Manage Channels** permission for this plan." };
     if (needsRoles && !member?.permissions?.has(PermissionFlagsBits.ManageRoles)) return { text: "You need **Manage Roles** permission for this plan." };
     const planBot = await guild.members.fetchMe();
     if (needsChannels && !planBot.permissions.has(PermissionFlagsBits.ManageChannels)) return { text: "I need **Manage Channels** permission for this plan." };
     if (needsRoles && !planBot.permissions.has(PermissionFlagsBits.ManageRoles)) return { text: "I need **Manage Roles** permission for this plan." };
-    const labels = { create_text_channel: "Create text channel", create_voice_channel: "Create voice channel", create_category: "Create category", rename_channel: "Rename channel", move_channel: "Move channel", create_role: "Create role", rename_role: "Rename role" };
+    const labels = { create_text_channel: "Create text channel", create_voice_channel: "Create voice channel", create_category: "Create category", rename_channel: "Rename channel", move_channel: "Move channel", create_role: "Create role", rename_role: "Rename role", move_role: "Reorder role", set_role_permission: "Change role permission" };
     const preview = steps.map((step, i) => (i + 1) + ". " + labels[step.action] + (step.name ? " **" + String(step.name).slice(0, 100) + "**" : "") + (step.target ? " — " + String(step.target).slice(0, 100) : "") + (step.parent ? " → " + String(step.parent).slice(0, 100) : "") + (step.permission ? " · " + String(step.permission) + " = " + String(step.value) : ""));
     pendingActions.set(key, { kind: "multi_step", steps, expiresAt: Date.now() + 60000 });
     return { text: "Here's the plan I propose:\n" + preview.join("\n") + "\n\nI'll run these in order, checking permissions at each step and stopping if anything fails. Reply **yes** within 60 seconds to approve the whole plan, or **no** to cancel. Nothing has changed yet." };
@@ -666,6 +703,57 @@ async function processUserRequest(target, guild, userId, prompt, member, current
     if (operation === "remove" && !targetMember.roles.cache.has(role.id)) return { text: "That member does not have the **" + role.name + "** role." };
     pendingActions.set(key, { kind: "member_role", operation, memberId: targetMember.id, roleId: role.id, requiredPermission: required, expiresAt: Date.now() + 60000 });
     return { text: "Confirm: " + (operation === "assign" ? "assign" : "remove") + " **" + role.name + "** " + (operation === "assign" ? "to " : "from ") + "**" + targetMember.user.tag + "**? Reply **yes** within 60 seconds, or **no** to cancel. Nothing has changed yet." };
+  }
+
+  if (action === "set_role_permission") {
+    const wantedRole = typeof plan.role === "string" ? plan.role.trim() : "";
+    const role = guild.roles.cache.find(r => r.name.toLowerCase() === wantedRole.toLowerCase() || r.id === wantedRole);
+    if (!role) return { text: "Which existing role should I update? Please give its exact name." };
+    if (role.id === guild.id || role.managed) return { text: "I cannot edit @everyone or an integration-managed role." };
+    if (role.comparePositionTo(bot.roles.highest) >= 0) return { text: "That role must be below Wolfie Max's highest role." };
+    if (userId !== guild.ownerId && role.comparePositionTo(member.roles.highest) >= 0) return { text: "That role must be below your highest role." };
+    const safe = { ViewChannel: PermissionFlagsBits.ViewChannel, SendMessages: PermissionFlagsBits.SendMessages, ReadMessageHistory: PermissionFlagsBits.ReadMessageHistory, AddReactions: PermissionFlagsBits.AddReactions, AttachFiles: PermissionFlagsBits.AttachFiles, EmbedLinks: PermissionFlagsBits.EmbedLinks, Connect: PermissionFlagsBits.Connect, Speak: PermissionFlagsBits.Speak, UseVAD: PermissionFlagsBits.UseVAD, UseApplicationCommands: PermissionFlagsBits.UseApplicationCommands, CreatePublicThreads: PermissionFlagsBits.CreatePublicThreads, SendMessagesInThreads: PermissionFlagsBits.SendMessagesInThreads, UseExternalEmojis: PermissionFlagsBits.UseExternalEmojis, UseExternalStickers: PermissionFlagsBits.UseExternalStickers };
+    if (!safe[plan.permission] || !["allow", "deny"].includes(plan.value)) return { text: "I can change only supported everyday permissions such as ViewChannel, SendMessages, ReadMessageHistory, AddReactions, AttachFiles, EmbedLinks, Connect, Speak, and UseApplicationCommands." };
+    if (!options.skipConfirmation) {
+      pendingActions.set(key, { kind: "role_permission", roleId: role.id, permission: plan.permission, value: plan.value, requiredPermission: PermissionFlagsBits.ManageRoles, expiresAt: Date.now() + 60000 });
+      return { text: "Confirm: **" + plan.value + "** **" + plan.permission + "** for the **" + role.name + "** role? Reply **yes** within 60 seconds. Nothing has changed yet." };
+    }
+    try {
+      const flag = safe[plan.permission];
+      await role.setPermissions(plan.value === "allow" ? role.permissions.add(flag) : role.permissions.remove(flag), "Approved multi-step task by " + userId);
+      const verified = await guild.roles.fetch({ role: role.id, force: true });
+      if (verified.permissions.has(flag) !== (plan.value === "allow")) return { text: "Discord did not confirm the permission change for **" + role.name + "**." };
+      return { text: "Changed **" + plan.permission + "** to **" + plan.value + "** for **" + role.name + "**.", ok: true };
+    } catch (error) {
+      console.error("[Wolfie Max] Multi-step role permission update failed:", { roleId: role.id, permission: plan.permission, code: error.code, message: error.message });
+      return { text: "Could not change **" + plan.permission + "** for **" + role.name + "**. Error " + (error.code || error.status || "unknown") + ": " + error.message };
+    }
+  }
+  if (action === "move_role") {
+    const wanted = typeof plan.target === "string" ? plan.target.trim() : "";
+    const referenceName = typeof plan.parent === "string" ? plan.parent.trim() : "";
+    const role = guild.roles.cache.find(r => r.name.toLowerCase() === wanted.toLowerCase() || r.id === wanted);
+    const reference = guild.roles.cache.find(r => r.name.toLowerCase() === referenceName.toLowerCase() || r.id === referenceName);
+    if (!role || !reference) return { text: "I couldn't identify both roles. Specify the role to move and the role it should be positioned relative to." };
+    if (role.id === guild.id || reference.id === guild.id || role.managed || reference.managed) return { text: "I cannot move @everyone or integration-managed roles." };
+    if (role.id === reference.id) return { text: "A role cannot be moved relative to itself." };
+    if (role.comparePositionTo(bot.roles.highest) >= 0 || reference.comparePositionTo(bot.roles.highest) >= 0) return { text: "Both roles must be below Wolfie Max's highest role." };
+    if (userId !== guild.ownerId && (role.comparePositionTo(member.roles.highest) >= 0 || reference.comparePositionTo(member.roles.highest) >= 0)) return { text: "Both roles must be below your highest role." };
+    const direction = String(plan.value || "").toLowerCase();
+    if (!["above", "below"].includes(direction)) return { text: "Should I move **" + role.name + "** above or below **" + reference.name + "**?" };
+    if (!options.skipConfirmation) {
+      pendingActions.set(key, { kind: "move_role", roleId: role.id, referenceRoleId: reference.id, direction, requiredPermission: PermissionFlagsBits.ManageRoles, expiresAt: Date.now() + 60000 });
+      return { text: "Confirm: move **" + role.name + "** " + direction + " **" + reference.name + "**? Reply **yes** within 60 seconds. Nothing has changed yet." };
+    }
+    try {
+      await role.setPosition(reference.position + (direction === "above" ? 1 : 0), { reason: "Approved multi-step task by " + userId });
+      const verified = await guild.roles.fetch({ role: role.id, force: true });
+      const placed = direction === "above" ? verified.comparePositionTo(reference) > 0 : verified.comparePositionTo(reference) < 0;
+      return placed ? { text: "Moved **" + role.name + "** " + direction + " **" + reference.name + "**.", ok: true } : { text: "Discord did not confirm the requested role order." };
+    } catch (error) {
+      console.error("[Wolfie Max] Multi-step role reorder failed:", { roleId: role.id, referenceRoleId: reference.id, code: error.code, message: error.message });
+      return { text: "Could not reorder those roles. Error " + (error.code || error.status || "unknown") + ": " + error.message };
+    }
   }
 
   if (["rename_role", "delete_role"].includes(action)) {
