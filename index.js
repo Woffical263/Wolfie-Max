@@ -1901,7 +1901,8 @@ client.on(Events.MessageCreate, async message => {
   await maybeReactAdaptively(message);
 
   const mentioned = message.mentions.has(client.user);
-  const addressedByName = /^(?:hey\s+)?wolfie(?:\s+max)?[,:]?(?:\s|$)/i.test(message.content.trim());
+  // Only the full bot name is a text-based address. "Wolfie" alone can refer to a member named @wolfie.
+  const addressedByName = /^(?:hey\s+)?wolfie(?:\s*max)[,:]?(?:\s|$)/i.test(message.content.trim());
   let repliedToBot = false;
   let repliedMessage = null;
 
@@ -1937,7 +1938,7 @@ client.on(Events.MessageCreate, async message => {
 
   let prompt = message.content
     .replace(new RegExp("<@!?" + client.user.id + ">", "g"), "")
-    .replace(/^(?:hey\s+)?wolfie(?:\s+max)?[,:]?\s*/i, "")
+    .replace(/^(?:hey\s+)?wolfie(?:\s*max)[,:]?\s*/i, "")
     .trim();
 
   // Keep yes/no confirmations as plain text. Wrapping a reply in conversation
@@ -1946,8 +1947,8 @@ client.on(Events.MessageCreate, async message => {
     prompt = "The user is replying directly to your previous message. Your previous message was:\n" +
       repliedMessage.content.slice(0, 1200) + "\n\nTheir reply: " + (prompt || message.content);
   }
-  if (!prompt && !hasPendingConfirmation && !mentioned) return;
-  if (!prompt && mentioned) prompt = "You were mentioned. Briefly ask what the user needs help with.";
+  if (!prompt && !hasPendingConfirmation && !mentioned && !addressedByName) return;
+  if (!prompt && (mentioned || addressedByName)) prompt = "You were addressed. Briefly ask what the user needs help with.";
 
   try {
     if (!directlyAddressed) {
