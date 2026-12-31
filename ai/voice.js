@@ -225,10 +225,8 @@ async function speak(session, text, userId) {
   if (!text || session.closed) return false;
   const chunks = splitSpeech(text);
   if (!chunks.length) return false;
+  if (session.music?.current) return false;
   session.speechQueue = session.speechQueue.then(async () => {
-    const music = session.music;
-    const resumeMusicAfterSpeech = Boolean(music?.current && !music.paused);
-    if (resumeMusicAfterSpeech) { music.pausedForSpeech = true; session.player.pause(); }
     for (const chunk of chunks) {
       if (session.closed || !session.consented.has(userId)) return;
       const audio = await createSpeech(chunk, session);
@@ -256,7 +254,6 @@ async function speak(session, text, userId) {
         session.player.play(resource);
       });
     }
-    if (resumeMusicAfterSpeech && !session.closed && session.music?.current) { session.music.pausedForSpeech = false; if (!session.music.paused) session.player.unpause(); }
   }).catch(error => console.warn("[Wolfie Voice] Speech playback failed:", error.message));
   await session.speechQueue;
   return !session.closed;
@@ -339,9 +336,9 @@ function attachReceiver(session) {
   });
 }
 
-async function join({ guild, voiceChannel, textChannel, client, onTranscript, canProcess = () => true }) {
+async function join({ guild, voiceChannel, textChannel, client, onTranscript, canProcess = () => true, enableListening = true }) {
   if (sessions.has(guild.id)) throw new Error("Wolfie is already connected to a voice channel in this server.");
-  if (!process.env.GROQ_API_KEY) throw new Error("Voice chat needs GROQ_API_KEY for speech recognition and speech output.");
+  if (enableListening && !process.env.GROQ_API_KEY) throw new Error("Voice chat needs GROQ_API_KEY for speech recognition and speech output.");
 
   const connection = joinVoiceChannel({
     channelId: voiceChannel.id,
@@ -356,6 +353,7 @@ async function join({ guild, voiceChannel, textChannel, client, onTranscript, ca
   const session = {
     guild,
     voiceChannel,
+    musicOnly: !enableListening,
     textChannel,
     client,
     connection,
@@ -378,7 +376,7 @@ async function join({ guild, voiceChannel, textChannel, client, onTranscript, ca
   connection.on(VoiceConnectionStatus.Disconnected, () => {
     if (!session.closed) stop(guild.id);
   });
-  attachReceiver(session);
+  if (enableListening) attachReceiver(session);
 
   try {
     await entersState(connection, VoiceConnectionStatus.Ready, 20000);
