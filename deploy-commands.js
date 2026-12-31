@@ -69,6 +69,8 @@ const commands = [
   new SlashCommandBuilder()
     .setName("music")
     .setDescription("Play uploaded audio files in Wolfie's voice channel")
+    .addSubcommand(sub => sub.setName("join").setDescription("Join your voice channel for music only"))
+    .addSubcommand(sub => sub.setName("leave").setDescription("Leave voice when using music-only mode"))
     .addSubcommand(sub => sub.setName("play").setDescription("Add an uploaded audio file to the music queue")
       .addAttachmentOption(option => option.setName("file").setDescription("Audio file (MP3, WAV, OGG, M4A, AAC, or FLAC; max 20 MB)").setRequired(true)))
     .addSubcommand(sub => sub.setName("pause").setDescription("Pause the current track"))
