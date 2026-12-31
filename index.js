@@ -818,79 +818,150 @@ function buildSettingsPanel(guildId, userId, page = "home", memberPermissions = 
   const canManage = Boolean(memberPermissions?.has(PermissionFlagsBits.ManageGuild));
   const savedFacts = (serverMemory.get(guildId) || []).length;
   const pages = {
-    home: { title: "Wolfie Max Settings", body: [
-      "Choose a section below. Each page explains what the setting does and who can change it.",
-      "",
-      "**AI & Replies** — reply format, tone, and personality.",
-      "**Privacy** — personal opt-out and server-wide context.",
-      "**Safety** — confirmation prompts before sensitive changes.",
-      "**Autopilot** — where Wolfie can join conversations.",
-      "**Moderation Logs** — where action records are sent.",
-      "**Server Memory** — facts managers have explicitly saved.",
-      "**System Status** — provider setup and uptime."
-    ].join("\n"), buttons: [["ai","AI & Replies",ButtonStyle.Primary],["privacy","Privacy",ButtonStyle.Secondary],["safety","Safety",ButtonStyle.Secondary],["autopilot","Autopilot",ButtonStyle.Secondary],["moderation","Moderation Logs",ButtonStyle.Secondary],["memory","Server Memory",ButtonStyle.Secondary],["system","System Status",ButtonStyle.Secondary]] },
-    ai: { title: "AI & Replies", body: [
-      "**Reply format:** " + ({auto:"Automatic",messages:"Plain messages",embeds:"Embeds"}[settings.outputMode] || "Automatic"),
-      "**Reply tone:** " + ({natural:"Natural conversation",bot:"Classic bot style"}[settings.responseStyle] || settings.responseStyle),
-      "**Personality preset:** " + settings.personality,
-      "**Custom instructions:** " + (settings.customPersonality ? "Set (use /personality with reset to clear)" : "Not set"),
-      "",
-      canManage ? "Use the buttons to change these server-wide settings. Changes save immediately." : "View only: Manage Server permission is needed to change these server-wide settings.",
-      "For a custom personality description, a manager can use /personality."
-    ].join("\n"), buttons: canManage ? [["mode:auto","Automatic format",ButtonStyle.Primary],["mode:messages","Plain messages",ButtonStyle.Secondary],["mode:embeds","Embeds",ButtonStyle.Secondary],["style:natural","Natural tone",ButtonStyle.Secondary],["style:bot","Bot style",ButtonStyle.Secondary],["personality:friendly","Friendly",ButtonStyle.Secondary],["personality:professional","Professional",ButtonStyle.Secondary],["personality:funny","Funny",ButtonStyle.Secondary],["personality:strict","Strict",ButtonStyle.Secondary]] : [] },
-    privacy: { title: "Privacy", body: [
-      "**Your personal setting:** " + (optedOut ? "Opted out" : "Included when server context is enabled"),
-      "This controls whether your messages are added to shared AI conversation context.",
-      "",
-      "**Server-wide context:** " + (settings.serverContextEnabled ? "Enabled" : "Disabled"),
-      "When disabled, Wolfie does not use shared channel history for AI replies.",
-      "",
-      "You can change your personal setting below. Manage Server permission is needed to change the server-wide setting."
-    ].join("\n"), buttons: [...(canManage ? [["toggle:serverContext",settings.serverContextEnabled ? "Turn server context off" : "Turn server context on",ButtonStyle.Secondary]] : []),["toggle:privacy",optedOut ? "Opt back in" : "Opt out of shared context",ButtonStyle.Primary]] },
-    safety: { title: "Safety & Confirmations", body: [
-      "**Confirmation prompts:** " + (settings.requireConfirmations ? "On" : "Off"),
-      "When on, Wolfie asks before sensitive or destructive server changes.",
-      "",
-      "Only the Discord server owner can change this setting.",
-      "Turning confirmations off does not bypass Discord permissions, the bot's permissions, or role hierarchy."
-    ].join("\n"), buttons: isOwner ? [["toggle:confirmations",settings.requireConfirmations ? "Turn confirmations off" : "Turn confirmations on",ButtonStyle.Danger]] : [] },
-    autopilot: { title: "Smart Autopilot", body: [
-      "**Status:** " + (settings.autopilotChannelId ? "On in <#" + settings.autopilotChannelId + ">" : "Off"),
-      "**Activity:** " + ({quiet:"Quiet — joins only when clearly useful",balanced:"Balanced — joins useful conversations",active:"Active — joins more often",adaptive:"Adaptive — adjusts to the conversation"}[settings.autopilotMode] || settings.autopilotMode),
-      "",
-      "Autopilot only controls unsolicited replies in its selected channel. Direct mentions and replies to Wolfie can still work elsewhere.",
-      "A manager can use /autopilot to choose the channel and activity level."
-    ].join("\n"), buttons: canManage && settings.autopilotChannelId ? [["toggle:autopilot","Turn Autopilot off",ButtonStyle.Danger]] : [] },
-    moderation: { title: "Moderation Logs", body: [
-      "**Log channel:** " + (settings.modLogChannelId ? "<#" + settings.modLogChannelId + ">" : "Not configured"),
-      "Wolfie can record successful moderation actions here. Repeated-message alerts are review-only and do not automatically punish anyone.",
-      "",
-      canManage ? "Use /modlog to select a text channel or turn logging off." : "Manage Server permission is needed to configure moderation logs."
-    ].join("\n"), buttons: [] },
-    memory: { title: "Server Memory", body: [
-      "**Saved facts:** " + savedFacts + " / 50",
-      "These are facts explicitly saved by a server manager. Wolfie does not automatically save conversations.",
-      "",
-      canManage ? "Use /memory to remember, list, or forget a fact." : "Manage Server permission is needed to manage saved facts."
-    ].join("\n"), buttons: [] },
-    system: { title: "System Status", body: [
-      "**Uptime:** " + Math.floor(process.uptime()/60) + " minutes",
-      "**AI providers configured:** " + ["GROQ_API_KEY","OPENROUTER_API_KEY","CLOUDFLARE_API_TOKEN"].filter(key => !!process.env[key]).length + " / 3",
-      "**Web search configured:** " + (process.env.TAVILY_API_KEY || process.env.SERPER_API_KEY ? "Yes" : "No"),
-      "**GIF provider configured:** " + (process.env.KLIPY_API_KEY ? "Yes" : "No"),
-      "",
-      "This checks whether credentials are configured, not whether each service is responding. Secret values are never shown."
-    ].join("\n"), buttons: [] }
+    home: {
+      title: "Wolfie Max",
+      subtitle: "SERVER CONTROL CENTER",
+      body: "Welcome to your server dashboard. Pick a section to view its settings. Changes made here are saved immediately.",
+      fields: [
+        { name: "✨  AI & Replies", value: "Tone, personality and message format.", inline: true },
+        { name: "🛡️  Privacy", value: "Personal opt-out and shared context.", inline: true },
+        { name: "🔐  Safety", value: "Confirmation prompts for actions.", inline: true },
+        { name: "🤖  Autopilot", value: "Automatic conversation participation.", inline: true },
+        { name: "📋  Moderation", value: "Action logs and review alerts.", inline: true },
+        { name: "🧠  Memory", value: "Manager-saved server facts.", inline: true },
+        { name: "📡  System", value: "Provider setup and uptime.", inline: true }
+      ],
+      buttons: [
+        ["ai","AI & Replies",ButtonStyle.Primary,"✨"],
+        ["privacy","Privacy",ButtonStyle.Secondary,"🛡️"],
+        ["safety","Safety",ButtonStyle.Secondary,"🔐"],
+        ["autopilot","Autopilot",ButtonStyle.Secondary,"🤖"],
+        ["moderation","Moderation",ButtonStyle.Secondary,"📋"],
+        ["memory","Memory",ButtonStyle.Secondary,"🧠"],
+        ["system","System Status",ButtonStyle.Secondary,"📡"]
+      ]
+    },
+    ai: {
+      title: "AI & Replies",
+      body: "Control Wolfie's response style for this server.",
+      fields: [
+        { name: "MESSAGE FORMAT", value: ({auto:"Automatic",messages:"Plain messages",embeds:"Rich embeds"}[settings.outputMode] || "Automatic"), inline: true },
+        { name: "RESPONSE TONE", value: ({natural:"Natural",bot:"Classic bot"}[settings.responseStyle] || settings.responseStyle), inline: true },
+        { name: "PERSONALITY", value: (settings.personality || "friendly").replace(/^./, c => c.toUpperCase()), inline: true },
+        { name: "CUSTOM INSTRUCTIONS", value: settings.customPersonality ? "Configured — use /personality to edit or reset." : "Not configured.", inline: true },
+        { name: "WHO CAN CHANGE THIS?", value: canManage ? "You can change these server-wide options." : "Manage Server permission is required.", inline: false }
+      ],
+      buttons: canManage ? [
+        ["mode:auto","Auto format",ButtonStyle.Primary,"⚙️"],
+        ["mode:messages","Messages",ButtonStyle.Secondary,"💬"],
+        ["mode:embeds","Embeds",ButtonStyle.Secondary,"🧩"],
+        ["style:natural","Natural tone",ButtonStyle.Secondary,"🌿"],
+        ["style:bot","Bot tone",ButtonStyle.Secondary,"🤖"],
+        ["personality:friendly","Friendly",ButtonStyle.Secondary,"😊"],
+        ["personality:professional","Professional",ButtonStyle.Secondary,"🧑‍💼"],
+        ["personality:funny","Funny",ButtonStyle.Secondary,"😄"],
+        ["personality:strict","Strict",ButtonStyle.Secondary,"📏"]
+      ] : []
+    },
+    privacy: {
+      title: "Privacy",
+      body: "Your privacy controls and the server's shared-context setting.",
+      fields: [
+        { name: "YOUR PERSONAL SETTING", value: optedOut ? "🔴 Opted out" : "🟢 Included when server context is enabled", inline: false },
+        { name: "SERVER SHARED CONTEXT", value: settings.serverContextEnabled ? "🟢 Enabled" : "⚪ Disabled", inline: false },
+        { name: "WHAT THIS MEANS", value: "When shared context is enabled, Wolfie may use recent channel messages for continuity. Your personal opt-out is respected. Turning server context off disables shared channel history.", inline: false },
+        { name: "PERMISSIONS", value: "Anyone can change their own opt-out. Manage Server permission is required for the server-wide switch.", inline: false }
+      ],
+      buttons: [
+        ...(canManage ? [["toggle:serverContext",settings.serverContextEnabled ? "Disable shared context" : "Enable shared context",settings.serverContextEnabled ? ButtonStyle.Danger : ButtonStyle.Success,"🌐"]] : []),
+        ["toggle:privacy",optedOut ? "Opt back in" : "Opt out",ButtonStyle.Primary,"👤"]
+      ]
+    },
+    safety: {
+      title: "Safety & Confirmations",
+      body: "Choose whether Wolfie asks before sensitive or destructive server actions.",
+      fields: [
+        { name: "CONFIRMATION PROMPTS", value: settings.requireConfirmations ? "🟢 Enabled" : "🔴 Disabled", inline: true },
+        { name: "WHO CAN CHANGE THIS?", value: isOwner ? "You are the server owner and can change this." : "Only the Discord server owner can change this setting.", inline: false },
+        { name: "IMPORTANT", value: "Turning confirmations off does not bypass Discord permissions, the bot's permissions, or role hierarchy.", inline: false }
+      ],
+      buttons: isOwner ? [["toggle:confirmations",settings.requireConfirmations ? "Disable confirmations" : "Enable confirmations",settings.requireConfirmations ? ButtonStyle.Danger : ButtonStyle.Success,"🔐"]] : []
+    },
+    autopilot: {
+      title: "Smart Autopilot",
+      body: "Autopilot controls unsolicited replies. Direct mentions and replies to Wolfie can still work in other channels.",
+      fields: [
+        { name: "STATUS", value: settings.autopilotChannelId ? "🟢 On in <#" + settings.autopilotChannelId + ">" : "⚪ Off", inline: false },
+        { name: "ACTIVITY LEVEL", value: ({quiet:"Quiet — joins only when clearly useful",balanced:"Balanced — joins useful conversations",active:"Active — joins more often",adaptive:"Adaptive — adjusts to the conversation"}[settings.autopilotMode] || "Balanced"), inline: false },
+        { name: "HOW TO CONFIGURE", value: "Use /autopilot to select a channel and activity level. Manage Server permission is required.", inline: false }
+      ],
+      buttons: canManage && settings.autopilotChannelId ? [["toggle:autopilot","Turn Autopilot off",ButtonStyle.Danger,"⏸️"]] : []
+    },
+    moderation: {
+      title: "Moderation Logs",
+      body: "A quick overview of Wolfie's moderation logging.",
+      fields: [
+        { name: "LOG CHANNEL", value: settings.modLogChannelId ? "<#" + settings.modLogChannelId + ">" : "Not configured", inline: false },
+        { name: "WHAT GETS LOGGED", value: "Successful Wolfie-issued moderation actions. Repeated-message alerts are review-only; they do not automatically punish anyone.", inline: false },
+        { name: "CONFIGURATION", value: canManage ? "Use /modlog to select a text channel or turn logging off." : "Manage Server permission is required to configure logs.", inline: false }
+      ],
+      buttons: []
+    },
+    memory: {
+      title: "Server Memory",
+      body: "Only facts deliberately saved by a server manager are stored here.",
+      fields: [
+        { name: "SAVED FACTS", value: savedFacts + " / 50", inline: true },
+        { name: "AUTOMATIC SAVING", value: "Off — Wolfie does not automatically save conversations.", inline: true },
+        { name: "MANAGE MEMORY", value: canManage ? "Use /memory to remember, list, or forget a fact." : "Manage Server permission is required.", inline: false }
+      ],
+      buttons: []
+    },
+    system: {
+      title: "System Status",
+      body: "Configuration overview. This page does not run live provider health checks.",
+      fields: [
+        { name: "AI PROVIDERS", value: [process.env.GROQ_API_KEY,process.env.OPENROUTER_API_KEY,process.env.CLOUDFLARE_API_TOKEN].filter(Boolean).length + " / 3 configured", inline: true },
+        { name: "WEB SEARCH", value: process.env.TAVILY_API_KEY || process.env.SERPER_API_KEY ? "🟢 Configured" : "⚪ Not configured", inline: true },
+        { name: "GIF PROVIDER", value: process.env.KLIPY_API_KEY ? "🟢 Configured" : "⚪ Not configured", inline: true },
+        { name: "UPTIME", value: Math.floor(process.uptime() / 60) + " minutes", inline: true },
+        { name: "NOTE", value: "Configured credentials do not guarantee that a service is currently responding. Secret values are never shown.", inline: false }
+      ],
+      buttons: []
+    }
   };
+
   const selected = pages[page] || pages.home;
   const rows = [];
-  for (let i=0; i<selected.buttons.length; i+=5) {
+  for (let i = 0; i < selected.buttons.length; i += 5) {
     const row = new ActionRowBuilder();
-    for (const [action,label,style] of selected.buttons.slice(i,i+5)) row.addComponents(new ButtonBuilder().setCustomId("wolfsettings:"+action+":"+userId).setLabel(label).setStyle(style));
+    for (const [action,label,style,emoji] of selected.buttons.slice(i,i+5)) {
+      row.addComponents(new ButtonBuilder()
+        .setCustomId("wolfsettings:" + action + ":" + userId)
+        .setLabel(label)
+        .setStyle(style)
+        .setEmoji(emoji));
+    }
     rows.push(row);
   }
-  if (page !== "home") rows.push(new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId("wolfsettings:home:"+userId).setLabel("← Settings home").setStyle(ButtonStyle.Secondary)));
-  return { embeds: [new EmbedBuilder().setColor(0x3498db).setTitle(selected.title).setDescription(selected.body).setFooter({text:"Private panel • Changes save immediately"})], components: rows };
+  if (page !== "home") {
+    rows.push(new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId("wolfsettings:home:" + userId)
+        .setLabel("Back to dashboard")
+        .setEmoji("🏠")
+        .setStyle(ButtonStyle.Secondary)
+    ));
+  }
+
+  const embed = new EmbedBuilder()
+    .setColor(page === "safety" ? 0xe67e22 : page === "privacy" ? 0x2ecc71 : 0x5865f2)
+    .setTitle(page === "home" ? "🐺  " + selected.title : "⚙️  " + selected.title)
+    .setDescription((page === "home" ? "**SERVER CONTROL CENTER**\n\n" : "") + selected.body)
+    .addFields(selected.fields)
+    .setFooter({ text: "WOLFIE MAX  •  Private settings  •  Changes save immediately" });
+
+  return { embeds: [embed], components: rows };
 }
 client.on(Events.InteractionCreate, async interaction => {
   if (interaction.isButton() && interaction.customId.startsWith("wolfsettings:")) {
