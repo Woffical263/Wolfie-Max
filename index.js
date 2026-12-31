@@ -436,7 +436,10 @@ async function processUserRequest(target, guild, userId, prompt, member, current
         const role = await guild.roles.fetch(pending.roleId).catch(() => null);
         if (!targetMember || !role) return { text: "The member or role no longer exists." };
         if (targetMember.id === guild.ownerId || targetMember.id === bot.id) return { text: "I cannot change roles for the server owner or Wolfie Max." };
-        if (role.id === guild.id || role.managed || role.position >= bot.roles.highest.position || role.position >= member.roles.highest.position || role.position >= targetMember.roles.highest.position) return { text: "I cannot manage that role because of role hierarchy or integration restrictions." };
+        if (role.id === guild.id) return { text: "I cannot assign or remove the @everyone role." };
+        if (role.managed) return { text: "I cannot assign or remove an integration-managed role." };
+        if (role.comparePositionTo(bot.roles.highest) >= 0) return { text: "I cannot manage that role because it is at or above the bot highest role. Move Wolfie Max above **" + role.name + "**." };
+        if (userId !== guild.ownerId && role.comparePositionTo(member.roles.highest) >= 0) return { text: "You cannot manage **" + role.name + "** because it is at or above your highest role." };
         try {
           if (pending.operation === "assign") {
             if (targetMember.roles.cache.has(role.id)) return { text: "That member already has the **" + role.name + "** role." };
