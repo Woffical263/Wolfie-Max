@@ -30,7 +30,7 @@ Never commit your real `.env` file or share API keys and bot tokens.
 - Per-server personality presets: Friendly, Professional, Funny, or Strict.
 - Members can use `/privacy opt_out:true` to exclude their messages from shared AI context, or opt back in. Server managers can use `/serverprivacy enabled:false` to disable shared context for the whole server; individual opt-outs are always respected.
 - Wolfie can use available custom server emojis naturally in responses.
-- GIF posting is currently disabled while a compliant provider integration is evaluated.
+- Occasional context-aware GIF replies through KLIPY, using its high content-safety filter, direct media URLs, and required attribution. Configure `KLIPY_API_KEY` in the hosting environment to enable it; the feature stays off when the key is missing.
 - Smart Autopilot with Quiet, Balanced, Active, and Adaptive participation modes.
 - Direct mentions, replies to Wolfie Max, and pending confirmations work in every server text channel, even when Autopilot is disabled.
 - Conversational channel and category creation, renaming, and deletion.
@@ -54,3 +54,10 @@ Wolfie Max checks the requesting member's Discord permissions and the bot's perm
 ## Web search
 
 Set `TAVILY_API_KEY` in the hosting environment to enable web search. Wolfie searches when a user explicitly asks it to look something up or asks for time-sensitive information. It uses a small set of search-result snippets, treats page content as untrusted input, and includes source links in its answer. Without the key, Wolfie must say that live search is unavailable rather than pretending it searched.
+
+
+## KLIPY GIF integration
+
+Set `KLIPY_API_KEY` in the hosting environment. Wolfie may attach an occasional reaction GIF when a reply naturally fits a humorous, celebratory, surprised, or sympathetic moment. GIFs are limited by an eight-minute per-channel cooldown and a low selection probability.
+
+The integration uses KLIPY's GIF Search API with the high content filter, requests GIF format, displays the returned media URL directly, includes "Powered by KLIPY" attribution, and registers shares with KLIPY. Keep the API key private. Testing keys are rate-limited; request production access through the KLIPY Partner Panel when ready.
