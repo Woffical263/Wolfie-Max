@@ -275,11 +275,11 @@ async function classifyManagementRequest(guild, prompt) {
   const result = await askAI([
     { role: "system", content: [
       "Classify explicit Discord management requests. Return exactly one JSON object, no markdown.",
-      "Actions: none, create_text_channel, create_voice_channel, create_category, rename_channel, delete_channel, create_role, rename_role, delete_role, set_channel_role_permission, timeout_member, kick_member, ban_member.",
+      "Actions: none, create_text_channel, create_voice_channel, create_category, rename_channel, delete_channel, create_role, rename_role, delete_role, assign_role, remove_role, set_channel_role_permission, timeout_member, kick_member, ban_member.",
       'JSON: {"action":string,"name":string|null,"target":string|null,"parent":string|null,"role":string|null,"permission":string|null,"value":string|null,"duration_minutes":number|null,"reason":string|null}.',
       "Only act on clear requests, not questions or hypotheticals.",
       "Create channel/category uses name and optional parent. Channel rename/delete uses target. Role create uses name. Role rename/delete uses target and rename also new name.",
-      "Channel role permission uses target channel, role name, permission and value allow/deny.",
+      "Channel role permission uses target channel, role name, permission and value allow/deny. Role assignment/removal uses target as an explicit Discord user ID or mention and role as the exact existing role name.",
       "Allowed channel permissions: ViewChannel, SendMessages, ReadMessageHistory, AddReactions, AttachFiles, EmbedLinks, ManageMessages, Connect, Speak, UseVAD.",
       "Never set server-wide role permissions or dangerous permissions such as Administrator, ManageGuild, ManageRoles, ManageChannels, BanMembers, KickMembers.",
       "Moderation actions target only a specific existing member. For timeout_member provide duration_minutes from 1 to 40320. For kick_member and ban_member, provide target and a brief reason. Never moderate the user making the request, the server owner, or the bot itself.",
@@ -400,6 +400,22 @@ async function processUserRequest(target, guild, userId, prompt, member, current
         await role.delete("Confirmed through Wolfie Max by " + userId);
         return { text: "Done — deleted the **" + pending.label + "** role." };
       }
+      if (pending.kind === "member_role") {
+        const targetMember = await guild.members.fetch(pending.memberId).catch(() => null);
+        const role = await guild.roles.fetch(pending.roleId).catch(() => null);
+        if (!targetMember || !role) return { text: "The member or role no longer exists." };
+        if (targetMember.id === guild.ownerId || targetMember.id === bot.id) return { text: "I cannot change roles for the server owner or Wolfie Max." };
+        if (role.id === guild.id || role.managed || role.position >= bot.roles.highest.position || role.position >= member.roles.highest.position || role.position >= targetMember.roles.highest.position) return { text: "I cannot manage that role because of role hierarchy or integration restrictions." };
+        if (pending.operation === "assign") {
+          if (targetMember.roles.cache.has(role.id)) return { text: "That member already has the **" + role.name + "** role." };
+          await targetMember.roles.add(role, "Confirmed through Wolfie Max by " + userId);
+        } else {
+          if (!targetMember.roles.cache.has(role.id)) return { text: "That member does not have the **" + role.name + "** role." };
+          await targetMember.roles.remove(role, "Confirmed through Wolfie Max by " + userId);
+        }
+        await logModerationAction(guild, "**Role " + pending.operation + "**\\nMember: <@" + targetMember.id + ">\\nRole: **" + role.name + "**\\nRequested by: <@" + userId + ">");
+        return { text: "Done — " + (pending.operation === "assign" ? "assigned **" : "removed **") + role.name + "** " + (pending.operation === "assign" ? "to " : "from ") + targetMember.user.tag + "." };
+      }
       if (pending.kind === "channel_permission") {
         const channel = await guild.channels.fetch(pending.channelId).catch(() => null);
         const role = await guild.roles.fetch(pending.roleId).catch(() => null);
@@ -456,7 +472,7 @@ async function processUserRequest(target, guild, userId, prompt, member, current
   catch (error) { console.warn("[Wolfie Max] Management intent check failed:", error.message); }
   let action = plan?.action;
   const channelActions = ["create_text_channel", "create_voice_channel", "create_category", "rename_channel", "delete_channel"];
-  const roleActions = ["create_role", "rename_role", "delete_role"];
+  const roleActions = ["create_role", "rename_role", "delete_role", "assign_role", "remove_role"];
   const moderationActions = ["timeout_member", "kick_member", "ban_member"];
   const supportedActions = [...channelActions, ...roleActions, ...moderationActions, "set_channel_role_permission"];
   // Explicit moderation commands are parsed from the user's actual text,
@@ -549,6 +565,23 @@ async function processUserRequest(target, guild, userId, prompt, member, current
     if (name.length > 100) return { text: "Role names must be 100 characters or fewer." };
     const role = await guild.roles.create({ name, reason: "Requested through Wolfie Max by " + userId });
     return { text: "Done — created the **" + role.name + "** role." };
+  }
+
+  if (["assign_role", "remove_role"].includes(action)) {
+    const targetId = extractTargetUserId(prompt, plan.target);
+    if (!targetId) return { text: "Please mention the member or provide their exact Discord user ID." };
+    const targetMember = await guild.members.fetch(targetId).catch(() => null);
+    if (!targetMember) return { text: "I could not find that member in this server." };
+    if (targetMember.id === guild.ownerId || targetMember.id === bot.id) return { text: "I cannot change roles for the server owner or Wolfie Max." };
+    const wantedRole = typeof plan.role === "string" ? plan.role.trim() : "";
+    const role = guild.roles.cache.find(r => r.name.toLowerCase() === wantedRole.toLowerCase() || r.id === wantedRole);
+    if (!role) return { text: "I could not find that existing role. Please give me its exact name." };
+    if (role.id === guild.id || role.managed || role.position >= bot.roles.highest.position || role.position >= member.roles.highest.position || role.position >= targetMember.roles.highest.position) return { text: "I cannot manage that role because it is @everyone, managed by an integration, or at/above a relevant highest role." };
+    const operation = action === "assign_role" ? "assign" : "remove";
+    if (operation === "assign" && targetMember.roles.cache.has(role.id)) return { text: "That member already has the **" + role.name + "** role." };
+    if (operation === "remove" && !targetMember.roles.cache.has(role.id)) return { text: "That member does not have the **" + role.name + "** role." };
+    pendingActions.set(key, { kind: "member_role", operation, memberId: targetMember.id, roleId: role.id, requiredPermission: required, expiresAt: Date.now() + 60000 });
+    return { text: "Confirm: " + (operation === "assign" ? "assign" : "remove") + " **" + role.name + "** " + (operation === "assign" ? "to " : "from ") + "**" + targetMember.user.tag + "**? Reply **yes** within 60 seconds, or **no** to cancel. Nothing has changed yet." };
   }
 
   if (["rename_role", "delete_role"].includes(action)) {
