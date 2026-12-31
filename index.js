@@ -554,9 +554,18 @@ async function processUserRequest(target, guild, userId, prompt, member, current
     : action === "kick_member" ? PermissionFlagsBits.KickMembers
     : action === "ban_member" ? PermissionFlagsBits.BanMembers
     : PermissionFlagsBits.ManageChannels;
-  if (!member?.permissions?.has(required)) return { text: "You need **" + permissionLabel(required) + "** permission to do that." };
   const bot = await guild.members.fetchMe();
-  if (!bot.permissions.has(required)) return { text: "I need **" + permissionLabel(required) + "** permission to do that." };
+  if (action === "multi_step") {
+    const needsChannels = plan.steps.some(step => ["create_text_channel", "create_voice_channel", "create_category", "rename_channel", "move_channel"].includes(step.action));
+    const needsRoles = plan.steps.some(step => ["create_role", "rename_role"].includes(step.action));
+    if (needsChannels && !member?.permissions?.has(PermissionFlagsBits.ManageChannels)) return { text: "You need **Manage Channels** permission for this plan." };
+    if (needsRoles && !member?.permissions?.has(PermissionFlagsBits.ManageRoles)) return { text: "You need **Manage Roles** permission for this plan." };
+    if (needsChannels && !bot.permissions.has(PermissionFlagsBits.ManageChannels)) return { text: "I need **Manage Channels** permission for this plan." };
+    if (needsRoles && !bot.permissions.has(PermissionFlagsBits.ManageRoles)) return { text: "I need **Manage Roles** permission for this plan." };
+  } else {
+    if (!member?.permissions?.has(required)) return { text: "You need **" + permissionLabel(required) + "** permission to do that." };
+    if (!bot.permissions.has(required)) return { text: "I need **" + permissionLabel(required) + "** permission to do that." };
+  }
 
   if (moderationActions.includes(action)) {
     // Prefer the actual Discord mention from the user's message over model-generated text.
@@ -713,7 +722,7 @@ async function processUserRequest(target, guild, userId, prompt, member, current
     }
     try {
       await channel.setParent(category?.id ?? null, { lockPermissions: false, reason: "Requested through Wolfie Max by " + userId });
-      return { text: "Done — moved **" + channel.name + "** " + (category ? "into **" + category.name + "**." : "out of its category.") };
+      return { text: "Done — moved **" + channel.name + "** " + (category ? "into **" + category.name + "**." : "out of its category."), ok: true };
     } catch (error) {
       console.error("[Wolfie Max] Discord channel move failed:", { guildId: guild.id, channelId: channel.id, parentId: category?.id ?? null, code: error.code, status: error.status, message: error.message });
       return { text: "Discord could not move that channel. Error " + (error.code || error.status || "unknown") + ": " + error.message + ". Check Wolfie's **Manage Channels** permission." };
