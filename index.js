@@ -41,7 +41,8 @@ function loadSettings() {
       guildSettings.set(guildId, {
         outputMode: ["auto", "messages", "embeds"].includes(settings.outputMode) ? settings.outputMode : "auto",
         autopilotChannelId: typeof settings.autopilotChannelId === "string" ? settings.autopilotChannelId : null,
-        autopilotMode: ["quiet", "balanced", "active"].includes(settings.autopilotMode) ? settings.autopilotMode : "balanced"
+        autopilotMode: ["quiet", "balanced", "active"].includes(settings.autopilotMode) ? settings.autopilotMode : "balanced",
+        responseStyle: ["bot", "natural"].includes(settings.responseStyle) ? settings.responseStyle : "natural"
       });
     }
   } catch (error) {
@@ -55,7 +56,7 @@ function saveSettings() {
 }
 
 function getSettings(guildId) {
-  if (!guildSettings.has(guildId)) guildSettings.set(guildId, { outputMode: "auto", autopilotChannelId: null, autopilotMode: "balanced" });
+  if (!guildSettings.has(guildId)) guildSettings.set(guildId, { outputMode: "auto", autopilotChannelId: null, autopilotMode: "balanced", responseStyle: "natural" });
   return guildSettings.get(guildId);
 }
 
@@ -87,6 +88,11 @@ const commands = [
         { name: "Automatic", value: "auto" },
         { name: "Normal messages", value: "messages" },
         { name: "Embeds only", value: "embeds" }
+      ))
+    .addStringOption(option => option.setName("style").setDescription("How Wolfie Max should sound").setRequired(false)
+      .addChoices(
+        { name: "Bot-like", value: "bot" },
+        { name: "Natural", value: "natural" }
       )),
   new SlashCommandBuilder()
     .setName("autopilot")
@@ -453,8 +459,13 @@ async function getAIReply(guildId, userId, prompt, channel = null) {
     }
   }
 
+  const responseStyle = guildId ? getSettings(guildId).responseStyle : "natural";
+  const styleInstruction = responseStyle === "bot"
+    ? "Response style: Bot-like. Use concise, structured, professional assistant language. Prefer direct answers, clear labels or bullets when useful, and avoid unnecessary small talk or slang."
+    : "Response style: Natural. Use relaxed, conversational, friendly wording that feels easy to talk to. Vary sentence structure naturally and avoid sounding overly formal or robotic. You are still an AI; never claim to be human.";
   const messages = [
     { role: "system", content: SYSTEM_PROMPT },
+    { role: "system", content: styleInstruction },
     ...(webQuery ? [{
       role: "system",
       content: [
@@ -499,10 +510,18 @@ client.on(Events.InteractionCreate, async interaction => {
       return interaction.reply({ content: "You need the Manage Server permission to change settings.", flags: MessageFlags.Ephemeral });
     }
     const mode = interaction.options.getString("mode", true);
-    getSettings(interaction.guildId).outputMode = mode;
+    const style = interaction.options.getString("style");
+    const settings = getSettings(interaction.guildId);
+    settings.outputMode = mode;
+    if (style) settings.responseStyle = style;
     saveSettings();
     const labels = { auto: "Automatic", messages: "Normal messages", embeds: "Embeds only" };
-    return interaction.reply({ content: "Wolfie Max reply mode is now **" + labels[mode] + "**.", flags: MessageFlags.Ephemeral });
+    const styleLabels = { bot: "Bot-like", natural: "Natural" };
+    return interaction.reply({
+      content: "Wolfie Max reply mode is **" + labels[mode] + "**." +
+        (style ? " Response style is now **" + styleLabels[style] + "**." : " Response style remains **" + styleLabels[settings.responseStyle] + "**."),
+      flags: MessageFlags.Ephemeral
+    });
   }
 
   if (interaction.commandName === "autopilot") {
