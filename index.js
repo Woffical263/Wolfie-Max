@@ -153,6 +153,14 @@ async function logModerationAction(guild, description) {
   }).catch(error => console.warn("[Wolfie Max] Could not send moderation log:", error.message));
 }
 
+const trustedOwnerIds = new Set(String(process.env.WOLFIE_OWNER_IDS || "").split(",").map(id => id.trim()).filter(id => /^\d{17,20}$/.test(id)));
+function isTrustedOwner(userId) {
+  return trustedOwnerIds.has(String(userId || ""));
+}
+function hasServerManagerAccess(interaction) {
+  return Boolean(interaction?.memberPermissions?.has(PermissionFlagsBits.ManageGuild) || isTrustedOwner(interaction?.user?.id));
+}
+
 function getSettings(guildId) {
   if (!guildSettings.has(guildId)) guildSettings.set(guildId, { outputMode: "auto", autopilotChannelId: null, autopilotMode: "balanced", responseStyle: "natural", responseLength: "short", linkPreviewMode: "auto", personality: "friendly", customPersonality: "", modLogChannelId: null, serverContextEnabled: true, requireConfirmations: true });
   return guildSettings.get(guildId);
@@ -187,7 +195,7 @@ const commands = [
   new SlashCommandBuilder()
     .setName("serverprivacy")
     .setDescription("Enable or disable shared AI conversation context")
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    
     .addBooleanOption(option => option.setName("enabled").setDescription("Whether shared conversation context is enabled").setRequired(true)),
   new SlashCommandBuilder()
     .setName("safety")
@@ -196,12 +204,12 @@ const commands = [
   new SlashCommandBuilder()
     .setName("personality")
     .setDescription("Set a custom personality for Wolfie Max in this server")
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    
     .addStringOption(option => option.setName("instructions").setDescription("Describe Wolfie's personality, tone, and style (or enter reset)").setRequired(true).setMaxLength(1000)),
   new SlashCommandBuilder()
     .setName("memory")
     .setDescription("Manage persistent facts Wolfie can remember about this server")
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    
     .addStringOption(option => option.setName("action").setDescription("What to do with server memory").setRequired(true)
       .addChoices(
         { name: "Remember a fact", value: "remember" },
@@ -213,7 +221,7 @@ const commands = [
   new SlashCommandBuilder()
     .setName("modlog")
     .setDescription("Configure Wolfie Max's moderation action log")
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    
     .addBooleanOption(option => option.setName("enabled").setDescription("Enable or disable moderation logs").setRequired(true))
     .addChannelOption(option => option.setName("channel").setDescription("Text channel for moderation logs").setRequired(false).addChannelTypes(ChannelType.GuildText)),
   new SlashCommandBuilder()
@@ -240,7 +248,7 @@ const commands = [
   new SlashCommandBuilder()
     .setName("autopilot")
     .setDescription("Enable or disable Smart Autopilot in a channel")
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addChannelOption(option => option.setName("channel").setDescription("The text channel for Autopilot").setRequired(true).addChannelTypes(ChannelType.GuildText))
     .addBooleanOption(option => option.setName("enabled").setDescription("Turn Autopilot on or off").setRequired(true))
     .addStringOption(option => option.setName("activity").setDescription("How actively Wolfie should join conversations").setRequired(false)
@@ -1354,7 +1362,7 @@ function getExplicitGifFailureMessage(result) {
 function buildSettingsPanel(guildId, userId, page = "home", memberPermissions = null, isOwner = false) {
   const settings = getSettings(guildId);
   const optedOut = optedOutUsers.has(guildId + ":" + userId);
-  const canManage = Boolean(memberPermissions?.has(PermissionFlagsBits.ManageGuild));
+  const canManage = Boolean(memberPermissions?.has(PermissionFlagsBits.ManageGuild) || isTrustedOwner(userId));
   const savedFacts = (serverMemory.get(guildId) || []).length;
   const pages = {
     home: {
@@ -1548,7 +1556,7 @@ client.on(Events.InteractionCreate, async interaction => {
     if (["home","ai","privacy","safety","autopilot","moderation","memory","system"].includes(action)) return interaction.update(buildSettingsPanel(interaction.guildId,interaction.user.id,action,interaction.memberPermissions,interaction.user.id === interaction.guild?.ownerId));
     const kind = action.split(":")[0]; const value = action.split(":")[1];
     if (["mode","style","personality","length","links"].includes(kind)) {
-      if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) return interaction.reply({content:"You need Manage Server permission to change these settings.",flags:MessageFlags.Ephemeral});
+      if (!hasServerManagerAccess(interaction)) return interaction.reply({content:"You need Manage Server permission to change these settings.",flags:MessageFlags.Ephemeral});
       if (kind === "mode") settings.outputMode = value;
       if (kind === "style") settings.responseStyle = value;
       if (kind === "personality") settings.personality = value;
@@ -1564,7 +1572,7 @@ client.on(Events.InteractionCreate, async interaction => {
       return interaction.update(buildSettingsPanel(interaction.guildId,interaction.user.id,"privacy",interaction.memberPermissions,interaction.user.id === interaction.guild?.ownerId));
     }
     if (kind === "toggle" && value === "serverContext") {
-      if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) return interaction.reply({content:"You need Manage Server permission to change server-wide privacy.",flags:MessageFlags.Ephemeral});
+      if (!hasServerManagerAccess(interaction)) return interaction.reply({content:"You need Manage Server permission to change server-wide privacy.",flags:MessageFlags.Ephemeral});
       settings.serverContextEnabled = !settings.serverContextEnabled;
       if (!settings.serverContextEnabled) { voiceChat.pause(interaction.guildId); for (const key of conversations.keys()) if (key.startsWith(interaction.guildId + ":")) conversations.delete(key); }
       saveSettings(); return interaction.update(buildSettingsPanel(interaction.guildId,interaction.user.id,"privacy",interaction.memberPermissions,interaction.user.id === interaction.guild?.ownerId));
@@ -1575,7 +1583,7 @@ client.on(Events.InteractionCreate, async interaction => {
       return interaction.update(buildSettingsPanel(interaction.guildId,interaction.user.id,"safety",interaction.memberPermissions,interaction.user.id === interaction.guild?.ownerId));
     }
     if (kind === "toggle" && value === "autopilot") {
-      if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) return interaction.reply({content:"You need Manage Server permission to configure Autopilot.",flags:MessageFlags.Ephemeral});
+      if (!hasServerManagerAccess(interaction)) return interaction.reply({content:"You need Manage Server permission to configure Autopilot.",flags:MessageFlags.Ephemeral});
       settings.autopilotChannelId = null; saveSettings();
       return interaction.update(buildSettingsPanel(interaction.guildId,interaction.user.id,"autopilot",interaction.memberPermissions,interaction.user.id === interaction.guild?.ownerId));
     }
@@ -1627,7 +1635,7 @@ client.on(Events.InteractionCreate, async interaction => {
     }
 
     if (action === "setvoice") {
-      if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
+      if (!hasServerManagerAccess(interaction)) {
         return interaction.editReply({ content: "You need Manage Server permission to change the server voice.", flags: MessageFlags.Ephemeral });
       }
       if (!session) return interaction.editReply({ content: "Wolfie is not connected to voice. Use /voice join first.", flags: MessageFlags.Ephemeral });
@@ -1694,7 +1702,7 @@ client.on(Events.InteractionCreate, async interaction => {
   }
 
   if (interaction.commandName === "personality") {
-    if (!interaction.guild || !interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
+    if (!interaction.guild || !hasServerManagerAccess(interaction)) {
       return interaction.reply({ content: "You need Manage Server permission to change Wolfie's personality.", flags: MessageFlags.Ephemeral });
     }
     const instructions = interaction.options.getString("instructions", true).trim();
@@ -1710,7 +1718,7 @@ client.on(Events.InteractionCreate, async interaction => {
   }
 
   if (interaction.commandName === "memory") {
-    if (!interaction.guild || !interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
+    if (!interaction.guild || !hasServerManagerAccess(interaction)) {
       return interaction.reply({ content: "You need Manage Server permission to manage persistent server memory.", flags: MessageFlags.Ephemeral });
     }
     const action = interaction.options.getString("action", true);
@@ -1739,7 +1747,7 @@ client.on(Events.InteractionCreate, async interaction => {
   }
 
   if (interaction.commandName === "modlog") {
-    if (!interaction.guild || !interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
+    if (!interaction.guild || !hasServerManagerAccess(interaction)) {
       return interaction.reply({ content: "You need Manage Server permission to configure moderation logs.", flags: MessageFlags.Ephemeral });
     }
     const enabled = interaction.options.getBoolean("enabled", true);
@@ -1766,7 +1774,7 @@ client.on(Events.InteractionCreate, async interaction => {
   }
 
   if (interaction.commandName === "serverprivacy") {
-    if (!interaction.guild || !interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) return interaction.reply({ content: "You need Manage Server permission to change this setting.", flags: MessageFlags.Ephemeral });
+    if (!interaction.guild || !hasServerManagerAccess(interaction)) return interaction.reply({ content: "You need Manage Server permission to change this setting.", flags: MessageFlags.Ephemeral });
     const enabled = interaction.options.getBoolean("enabled", true);
     getSettings(interaction.guildId).serverContextEnabled = enabled;
     saveSettings();
@@ -1796,8 +1804,8 @@ client.on(Events.InteractionCreate, async interaction => {
   }
 
   if (interaction.commandName === "autopilot") {
-    if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageChannels)) {
-      return interaction.reply({ content: "You need the Manage Channels permission to configure Autopilot.", flags: MessageFlags.Ephemeral });
+    if (!hasServerManagerAccess(interaction)) {
+      return interaction.reply({ content: "You need Manage Server permission, unless your account is listed in WOLFIE_OWNER_IDS.", flags: MessageFlags.Ephemeral });
     }
     const channel = interaction.options.getChannel("channel", true);
     const enabled = interaction.options.getBoolean("enabled", true);
