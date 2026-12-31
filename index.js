@@ -732,10 +732,11 @@ client.on(Events.MessageCreate, async message => {
   const pendingKey = message.guild.id + ":" + message.author.id;
   const hasPendingConfirmation = pendingActions.has(pendingKey);
   const directlyAddressed = mentioned || addressedByName || repliedToBot || hasPendingConfirmation;
+  const optedOutOfContext = optedOutUsers.has(message.guild.id + ":" + message.author.id);
   const autopilotEnabledHere = Boolean(settings.autopilotChannelId && message.channel.id === settings.autopilotChannelId);
   // Direct mentions, replies, and confirmations work in every server channel.
   // Only unsolicited participation is limited to the configured Autopilot channel.
-  if (!directlyAddressed && !autopilotEnabledHere) return;
+  if (!directlyAddressed && (!autopilotEnabledHere || optedOutOfContext)) return;
 
   const now = Date.now();
   const userKey = "user:" + message.guild.id + ":" + message.author.id;
