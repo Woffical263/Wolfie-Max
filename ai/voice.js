@@ -89,7 +89,7 @@ async function slowAudio(wavBuffer) {
   });
 }
 
-async function createSpeech(text) {
+async function createSpeech(text, session) {
   if (!process.env.GROQ_API_KEY) throw new Error("GROQ_API_KEY is not configured.");
   const response = await fetch("https://api.groq.com/openai/v1/audio/speech", {
     method: "POST",
@@ -99,7 +99,7 @@ async function createSpeech(text) {
     },
     body: JSON.stringify({
       model: process.env.GROQ_TTS_MODEL || "canopylabs/orpheus-v1-english",
-      voice: process.env.GROQ_TTS_VOICE || "troy",
+      voice: session.voice || process.env.GROQ_TTS_VOICE || "troy",
       input: "[calm, measured, low-pitched] " + String(text).slice(0, 155),
       response_format: "wav",
       sample_rate: 48000,
@@ -148,7 +148,7 @@ async function speak(session, text, userId) {
   session.speechQueue = session.speechQueue.then(async () => {
     for (const chunk of chunks) {
       if (session.closed || !session.consented.has(userId)) return;
-      const audio = await createSpeech(chunk);
+      const audio = await createSpeech(chunk, session);
       if (session.closed || !session.consented.has(userId)) return;
       const resource = createAudioResource(Readable.from([audio]), { inputType: StreamType.Arbitrary });
       await new Promise(resolve => {
@@ -286,6 +286,7 @@ async function join({ guild, voiceChannel, textChannel, client, onTranscript, ca
     processing: new Set(),
     transcriptionControllers: new Map(),
     speechQueue: Promise.resolve(),
+    voice: process.env.GROQ_TTS_VOICE || "troy",
     closed: false
   };
   sessions.set(guild.id, session);
@@ -365,6 +366,15 @@ function getSession(guildId) {
   return sessions.get(guildId) || null;
 }
 
+function setVoice(guildId, voice) {
+  const allowed = ["austin", "daniel", "troy", "autumn", "diana", "hannah"];
+  if (!allowed.includes(voice)) throw new Error("That voice is not supported.");
+  const session = sessions.get(guildId);
+  if (!session || session.closed) throw new Error("Wolfie is not connected to voice in this server.");
+  session.voice = voice;
+  return voice;
+}
+
 function handleVoiceStateUpdate(oldState, newState) {
   const session = sessions.get(oldState.guild.id);
   if (!session || oldState.id === session.client.user.id) return;
@@ -373,4 +383,4 @@ function handleVoiceStateUpdate(oldState, newState) {
   }
 }
 
-module.exports = { join, stop, pause, setConsent, getSession, handleVoiceStateUpdate };
+module.exports = { join, stop, pause, setConsent, getSession, setVoice, handleVoiceStateUpdate };
