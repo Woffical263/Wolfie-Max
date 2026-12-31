@@ -93,7 +93,7 @@ function loadManagerBypasses() {
     if (!fs.existsSync(managerBypassPath)) return;
     const parsed = JSON.parse(fs.readFileSync(managerBypassPath, "utf8"));
     for (const [guildId, ids] of Object.entries(parsed)) {
-      if (Array.isArray(ids)) managerBypasses.set(guildId, new Set(ids.filter(id => typeof id === "string" && /^\\d{17,20}$/.test(id))));
+      if (Array.isArray(ids)) managerBypasses.set(guildId, new Set(ids.filter(id => typeof id === "string" && /^\d{17,20}$/.test(id))));
     }
   } catch (error) { console.error("[Wolfie Max] Could not load Manage Server bypasses:", error.message); }
 }
@@ -1837,7 +1837,7 @@ client.on(Events.InteractionCreate, async interaction => {
     const ids = managerBypasses.get(interaction.guildId) || new Set();
     if (action === "list") {
       const members = [...ids];
-      return interaction.reply({ content: members.length ? "**Manage Server bypass list**\\n" + members.map((id, index) => (index + 1) + ". <@" + id + "> (" + id + ")").join("\\n") : "The Manage Server bypass list is empty.", flags: MessageFlags.Ephemeral });
+      return interaction.reply({ content: members.length ? "**Manage Server bypass list**\n" + members.map((id, index) => (index + 1) + ". <@" + id + "> (" + id + ")").join("\n") : "The Manage Server bypass list is empty.", flags: MessageFlags.Ephemeral });
     }
     if (!target) return interaction.reply({ content: "Select a member to add or remove.", flags: MessageFlags.Ephemeral });
     if (target.bot) return interaction.reply({ content: "Bot accounts cannot be added to this bypass list.", flags: MessageFlags.Ephemeral });
