@@ -141,11 +141,94 @@ function splitSpeech(text) {
   return chunks;
 }
 
+
+const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
+const MAX_UPLOAD_SECONDS = 600;
+const ALLOWED_AUDIO_EXTENSIONS = new Set([".mp3", ".wav", ".ogg", ".oga", ".m4a", ".aac", ".flac"]);
+function convertUploadToWav(input) {
+  if (!ffmpegPath) throw new Error("FFmpeg is unavailable.");
+  return new Promise((resolve, reject) => {
+    const ffmpeg = spawn(ffmpegPath, ["-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-t", String(MAX_UPLOAD_SECONDS), "-vn", "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", "-f", "wav", "pipe:1"], { stdio: ["pipe", "pipe", "pipe"] });
+    const output = []; let total = 0; let failed = false;
+    ffmpeg.stdout.on("data", chunk => { total += chunk.length; if (total > 60 * 1024 * 1024) { failed = true; ffmpeg.kill("SIGKILL"); reject(new Error("Converted audio is too large.")); } else output.push(chunk); });
+    ffmpeg.once("error", reject);
+    ffmpeg.once("close", code => { if (failed) return; if (code === 0 && output.length) resolve(Buffer.concat(output)); else reject(new Error("Could not decode audio. Supported formats: MP3, WAV, OGG, M4A, AAC, FLAC.")); });
+    ffmpeg.stdin.on("error", () => {});
+    ffmpeg.stdin.end(input);
+  });
+}
+async function prepareUploadedTrack(attachment, requester) {
+  if (!attachment?.url || !attachment.name) throw new Error("Attach an audio file to the command.");
+  const extension = require("node:path").extname(attachment.name).toLowerCase();
+  if (!ALLOWED_AUDIO_EXTENSIONS.has(extension)) throw new Error("Supported formats: MP3, WAV, OGG, M4A, AAC, and FLAC.");
+  if (attachment.size > MAX_UPLOAD_BYTES) throw new Error("Upload limit is 20 MB.");
+  const response = await fetch(attachment.url, { signal: AbortSignal.timeout(20000) });
+  if (!response.ok) throw new Error("Discord attachment download failed (HTTP " + response.status + ").");
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (!bytes.length || bytes.length > MAX_UPLOAD_BYTES) throw new Error("The file is empty or exceeds 20 MB.");
+  return { title: attachment.name.slice(0, 100), requester: String(requester || "Unknown"), wav: await convertUploadToWav(bytes) };
+}
+function playNextMusic(session) {
+  const music = session.music;
+  if (!music || music.pausedForSpeech || session.closed) return;
+  const track = music.queue.shift();
+  if (!track) { music.current = null; music.resource = null; return; }
+  music.current = track;
+  music.resource = createAudioResource(Readable.from([track.wav]), { inputType: StreamType.Arbitrary });
+  const onIdle = () => {
+    session.player.removeListener(AudioPlayerStatus.Idle, onIdle);
+    if (music.current === track) music.current = null;
+    music.resource = null; music.idleHandler = null;
+    playNextMusic(session);
+  };
+  music.idleHandler = onIdle;
+  session.player.once(AudioPlayerStatus.Idle, onIdle);
+  session.player.play(music.resource);
+}
+async function musicPlay(guildId, attachment, requester) {
+  const session = sessions.get(guildId);
+  if (!session || session.closed) throw new Error("Wolfie must join voice first. Use /voice join.");
+  const track = await prepareUploadedTrack(attachment, requester);
+  if (!session.music) session.music = { queue: [], current: null, resource: null, idleHandler: null, pausedForSpeech: false, paused: false };
+  const music = session.music;
+  if (music.queue.length + (music.current ? 1 : 0) >= 20) throw new Error("Queue limit reached (20 tracks).");
+  music.queue.push(track);
+  const position = music.queue.length + (music.current ? 1 : 0);
+  if (!music.current && !music.pausedForSpeech && !music.paused) playNextMusic(session);
+  return { title: track.title, position };
+}
+function musicPause(guildId) {
+  const s = sessions.get(guildId); if (!s?.music?.current) return false;
+  s.music.paused = true; s.player.pause(); return true;
+}
+function musicResume(guildId) {
+  const s = sessions.get(guildId); if (!s?.music?.current) return false;
+  s.music.paused = false; if (!s.music.pausedForSpeech) s.player.unpause(); return true;
+}
+function musicSkip(guildId) {
+  const s = sessions.get(guildId); if (!s?.music) return false;
+  const m = s.music; if (m.idleHandler) s.player.removeListener(AudioPlayerStatus.Idle, m.idleHandler);
+  m.idleHandler = null; m.current = null; m.resource = null; s.player.stop(true); playNextMusic(s); return true;
+}
+function musicStop(guildId) {
+  const s = sessions.get(guildId); if (!s?.music) return false;
+  const m = s.music; if (m.idleHandler) s.player.removeListener(AudioPlayerStatus.Idle, m.idleHandler);
+  m.queue = []; m.current = null; m.resource = null; m.pausedForSpeech = false; m.paused = false; m.idleHandler = null;
+  s.player.stop(true); return true;
+}
+function musicQueue(guildId) {
+  const m = sessions.get(guildId)?.music;
+  return m ? { current: m.current?.title || null, queue: m.queue.map(track => track.title) } : { current: null, queue: [] };
+}
+
 async function speak(session, text, userId) {
   if (!text || session.closed) return false;
   const chunks = splitSpeech(text);
   if (!chunks.length) return false;
   session.speechQueue = session.speechQueue.then(async () => {
+    const music = session.music;
+    const resumeMusicAfterSpeech = Boolean(music?.current && !music.paused);
+    if (resumeMusicAfterSpeech) { music.pausedForSpeech = true; session.player.pause(); }
     for (const chunk of chunks) {
       if (session.closed || !session.consented.has(userId)) return;
       const audio = await createSpeech(chunk, session);
@@ -173,6 +256,7 @@ async function speak(session, text, userId) {
         session.player.play(resource);
       });
     }
+    if (resumeMusicAfterSpeech && !session.closed && session.music?.current) { session.music.pausedForSpeech = false; if (!session.music.paused) session.player.unpause(); }
   }).catch(error => console.warn("[Wolfie Voice] Speech playback failed:", error.message));
   await session.speechQueue;
   return !session.closed;
@@ -327,6 +411,7 @@ function stop(guildId) {
   session.consentVersions.clear();
   for (const controller of session.transcriptionControllers.values()) controller.abort();
   session.transcriptionControllers.clear();
+  musicStop(guildId);
   session.player.stop(true);
   session.connection.destroy();
   sessions.delete(guildId);
@@ -383,4 +468,4 @@ function handleVoiceStateUpdate(oldState, newState) {
   }
 }
 
-module.exports = { join, stop, pause, setConsent, getSession, setVoice, handleVoiceStateUpdate };
+module.exports = { join, stop, pause, setConsent, getSession, setVoice, handleVoiceStateUpdate, musicPlay, musicPause, musicResume, musicSkip, musicStop, musicQueue };
