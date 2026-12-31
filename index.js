@@ -481,7 +481,7 @@ async function processUserRequest(target, guild, userId, prompt, member, current
         if (!flag || !["allow", "deny"].includes(pending.value)) return { text: "That role permission change is not supported." };
         try {
           await role.setPermissions(pending.value === "allow" ? role.permissions.add(flag) : role.permissions.remove(flag), "Confirmed through Wolfie Max by " + userId);
-          const verified = await guild.roles.fetch({ role: role.id, force: true });
+          const verified = await guild.roles.fetch(role.id, { force: true });
           if (verified.permissions.has(flag) !== (pending.value === "allow")) return { text: "Discord did not confirm the permission change. Please check the role in Server Settings." };
           return { text: "Verified — **" + pending.permission + "** is now **" + pending.value + "** for **" + role.name + "**." };
         } catch (error) {
@@ -499,7 +499,7 @@ async function processUserRequest(target, guild, userId, prompt, member, current
         if (userId !== guild.ownerId && (role.comparePositionTo(member.roles.highest) >= 0 || reference.comparePositionTo(member.roles.highest) >= 0)) return { text: "Both roles must be below your highest role." };
         try {
           await role.setPosition(reference.position + (pending.direction === "above" ? 1 : 0), { reason: "Confirmed through Wolfie Max by " + userId });
-          const verified = await guild.roles.fetch({ role: role.id, force: true });
+          const verified = await guild.roles.fetch(role.id, { force: true });
           const placed = pending.direction === "above" ? verified.comparePositionTo(reference) > 0 : verified.comparePositionTo(reference) < 0;
           return placed ? { text: "Verified — moved **" + role.name + "** " + pending.direction + " **" + reference.name + "**." } : { text: "Discord accepted the role reorder, but the final order could not be verified. Check Server Settings → Roles." };
         } catch (error) {
@@ -721,7 +721,7 @@ async function processUserRequest(target, guild, userId, prompt, member, current
     try {
       const flag = safe[plan.permission];
       await role.setPermissions(plan.value === "allow" ? role.permissions.add(flag) : role.permissions.remove(flag), "Approved multi-step task by " + userId);
-      const verified = await guild.roles.fetch({ role: role.id, force: true });
+      const verified = await guild.roles.fetch(role.id, { force: true });
       if (verified.permissions.has(flag) !== (plan.value === "allow")) return { text: "Discord did not confirm the permission change for **" + role.name + "**." };
       return { text: "Changed **" + plan.permission + "** to **" + plan.value + "** for **" + role.name + "**.", ok: true };
     } catch (error) {
@@ -747,7 +747,7 @@ async function processUserRequest(target, guild, userId, prompt, member, current
     }
     try {
       await role.setPosition(reference.position + (direction === "above" ? 1 : 0), { reason: "Approved multi-step task by " + userId });
-      const verified = await guild.roles.fetch({ role: role.id, force: true });
+      const verified = await guild.roles.fetch(role.id, { force: true });
       const placed = direction === "above" ? verified.comparePositionTo(reference) > 0 : verified.comparePositionTo(reference) < 0;
       return placed ? { text: "Moved **" + role.name + "** " + direction + " **" + reference.name + "**.", ok: true } : { text: "Discord did not confirm the requested role order." };
     } catch (error) {
