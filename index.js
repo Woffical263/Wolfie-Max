@@ -1052,6 +1052,7 @@ client.on(Events.InteractionCreate, async interaction => {
     const session = voiceChat.getSession(interaction.guildId);
 
     if (action === "join") {
+      if (getSettings(interaction.guildId).serverContextEnabled === false) return interaction.reply({ content: "Server shared AI context is disabled. A server manager must enable it before voice AI can run.", flags: MessageFlags.Ephemeral });
       const voiceChannel = member?.voice?.channel;
       if (!voiceChannel) return interaction.reply({ content: "Join a voice channel first, then run /voice join.", flags: MessageFlags.Ephemeral });
       if (session) return interaction.reply({ content: "Wolfie is already connected to <#" + session.voiceChannel.id + ">.", flags: MessageFlags.Ephemeral });
@@ -1100,6 +1101,7 @@ client.on(Events.InteractionCreate, async interaction => {
     }
 
     if (action === "consent") {
+      if (getSettings(interaction.guildId).serverContextEnabled === false) return interaction.reply({ content: "Server shared AI context is disabled. Ask a server manager to enable it before opting in to voice chat.", flags: MessageFlags.Ephemeral });
       try {
         voiceChat.setConsent(interaction.guildId, interaction.user.id, true);
         return interaction.reply({ content: "You've opted in. Wolfie can now process your speech while you're in this voice channel. Use /voice revoke at any time to stop.", flags: MessageFlags.Ephemeral });
