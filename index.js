@@ -500,6 +500,7 @@ async function processUserRequest(target, guild, userId, prompt, member, current
 const conversations = new Map();
 const MAX_HISTORY_MESSAGES = 16;
 const autopilotCooldowns = new Map();
+const klipyCooldowns = new Map();
 const AUTOPILOT_USER_COOLDOWN_MS = 8000;
 const AUTOPILOT_CHANNEL_COOLDOWN_MS = 5000;
 
@@ -589,6 +590,79 @@ async function sendFormattedReply(target, guildId, text) {
     } else {
       await target.send(chunk);
     }
+  }
+}
+
+const KLIPY_API_KEY = process.env.KLIPY_API_KEY || "";
+const KLIPY_BASE_URL = "https://api.klipy.com/api/v1/";
+const KLIPY_CHANNEL_COOLDOWN_MS = 8 * 60 * 1000;
+
+function getGifSearchQuery(prompt, response) {
+  const combined = (String(prompt || "") + " " + String(response || "")).toLowerCase();
+  if (/\\b(lol|lmao|haha|hahaha|funny|joke|bruh|meme)\\b/.test(combined)) return "funny reaction";
+  if (/\\b(congratulations|congrats|won|winner|success|lets go|let's go|awesome|great job)\\b/.test(combined)) return "celebration reaction";
+  if (/\\b(wow|omg|no way|seriously|surprised|shocked)\\b/.test(combined)) return "surprised reaction";
+  if (/\\b(sorry|sad|unfortunately|that sucks|rough day)\\b/.test(combined)) return "sympathetic reaction";
+  return null;
+}
+
+async function maybeSendKlipyGif(target, guildId, userId, prompt, response) {
+  if (!KLIPY_API_KEY || !guildId || !target?.send) return;
+  const query = getGifSearchQuery(prompt, response);
+  if (!query || Math.random() > 0.22) return;
+
+  const cooldownKey = guildId + ":" + target.id;
+  const now = Date.now();
+  if (now - (klipyCooldowns.get(cooldownKey) || 0) < KLIPY_CHANNEL_COOLDOWN_MS) return;
+
+  try {
+    const customerId = require("node:crypto").createHash("sha256")
+      .update(String(userId || "wolfie-max"))
+      .digest("hex")
+      .slice(0, 32);
+    const url = new URL(KLIPY_BASE_URL + encodeURIComponent(KLIPY_API_KEY) + "/gifs/search");
+    url.search = new URLSearchParams({
+      page: "1",
+      per_page: "8",
+      q: query,
+      customer_id: customerId,
+      locale: "en_US",
+      content_filter: "high",
+      format_filter: "gif"
+    }).toString();
+
+    const responseFromKlipy = await fetch(url, { signal: AbortSignal.timeout(10000) });
+    if (!responseFromKlipy.ok) {
+      console.warn("[Wolfie Max] KLIPY search returned HTTP " + responseFromKlipy.status + ".");
+      return;
+    }
+    const payload = await responseFromKlipy.json();
+    const items = Array.isArray(payload?.data?.data) ? payload.data.data : [];
+    const item = items[0];
+    const gifUrl = item?.file?.hd?.gif?.url || item?.file?.md?.gif?.url || item?.file?.gif?.url;
+    if (payload?.result !== true || !item?.slug || !gifUrl || !/^https:\\/\\/static\\d?\\.klipy\\.com\\//i.test(gifUrl)) {
+      console.warn("[Wolfie Max] KLIPY returned no usable GIF.");
+      return;
+    }
+
+    const embed = new EmbedBuilder()
+      .setColor(0x3498db)
+      .setImage(gifUrl)
+      .setFooter({ text: "Powered by KLIPY" });
+    if (item.title) embed.setTitle(String(item.title).slice(0, 240));
+    if (item.item_url || item.itemurl) embed.setURL(item.item_url || item.itemurl);
+
+    await target.send({ embeds: [embed] });
+    klipyCooldowns.set(cooldownKey, now);
+
+    fetch(KLIPY_BASE_URL + encodeURIComponent(KLIPY_API_KEY) + "/gifs/share/" + encodeURIComponent(item.slug), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ customer_id: customerId, q: query }),
+      signal: AbortSignal.timeout(8000)
+    }).catch(error => console.warn("[Wolfie Max] KLIPY share registration failed:", error.message));
+  } catch (error) {
+    console.warn("[Wolfie Max] KLIPY GIF request failed:", error.message);
   }
 }
 
@@ -691,6 +765,7 @@ client.on(Events.InteractionCreate, async interaction => {
       await interaction.editReply(chunks[0] || "No response.");
       for (const chunk of chunks.slice(1)) await interaction.followUp(chunk);
     }
+    await maybeSendKlipyGif(interaction.channel, interaction.guildId, interaction.user.id, prompt, result.text);
   } catch (error) {
     console.error("[Wolfie Max] AI request failed:", error.providerErrors || error.message);
     await interaction.editReply("I'm temporarily unable to reach an AI provider. Please try again in a little while.");
@@ -766,6 +841,7 @@ client.on(Events.MessageCreate, async message => {
       result = await getAIReply(message.guild.id, message.author.id, prompt, message.channel);
     }
     await sendFormattedReply(message.channel, message.guild.id, result.text);
+    await maybeSendKlipyGif(message.channel, message.guild.id, message.author.id, prompt, result.text);
   } catch (error) {
     console.error("[Wolfie Max] Autopilot request failed:", error.providerErrors || error.message);
   }
