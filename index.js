@@ -1096,14 +1096,18 @@ async function getAIReply(guildId, userId, prompt, channel = null) {
   let recentChannelContext = [];
   if (guildId && sharedContextEnabled && !privacyOptOut && channel?.messages?.fetch) {
     try {
-      const recent = await channel.messages.fetch({ limit: 7 });
+      // Include other bots and app messages so Wolfie can follow conversations that
+      // involve another assistant. Exclude Wolfie's own messages to avoid echo loops.
+      const recent = await channel.messages.fetch({ limit: 12 });
       recentChannelContext = [...recent.values()].reverse()
-        .filter(item => item.content?.trim() && !item.author.bot &&
-          !optedOutUsers.has(guildId + ":" + item.author.id))
-        .slice(-6)
+        .filter(item => item.content?.trim() && item.author.id !== client.user?.id &&
+          (item.author.bot || !optedOutUsers.has(guildId + ":" + item.author.id)))
+        .slice(-10)
         .map(item => ({
           role: "user",
-          content: "[" + (item.member?.displayName || item.author.username) + " in recent channel context] " + item.content.slice(0, 700)
+          content: "[" + (item.author.bot ? "Other bot/app: " : "Member: ") +
+            (item.member?.displayName || item.author.username) + " in recent channel context] " +
+            item.content.slice(0, 1000)
         }));
     } catch (error) {
       console.warn("[Wolfie Max] Could not fetch recent conversation context:", error.message);
