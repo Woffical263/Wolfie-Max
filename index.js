@@ -1538,7 +1538,9 @@ client.on(Events.MessageCreate, async message => {
     .replace(/^(?:hey\s+)?wolfie(?:\s+max)?[,:]?\s*/i, "")
     .trim();
 
-  if (repliedToBot && repliedMessage?.content) {
+  // Keep yes/no confirmations as plain text. Wrapping a reply in conversation
+  // context prevents the exact confirmation parser from recognizing it.
+  if (repliedToBot && repliedMessage?.content && !hasPendingConfirmation) {
     prompt = "The user is replying directly to your previous message. Your previous message was:\n" +
       repliedMessage.content.slice(0, 1200) + "\n\nTheir reply: " + (prompt || message.content);
   }
