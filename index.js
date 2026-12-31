@@ -384,7 +384,7 @@ async function classifyManagementRequest(guild, prompt, currentChannel = null) {
       "Actions: none, multi_step, create_text_channel, create_voice_channel, create_stage_channel, create_spoiler_channel, create_category, rename_channel, edit_channel, move_channel, delete_channel, create_role, rename_role, delete_role, assign_role, remove_role, set_channel_role_permission, set_role_permission, move_role, timeout_member, kick_member, ban_member.",
       'JSON: {"action":string,"name":string|null,"target":string|null,"parent":string|null,"topic":string|null,"description":string|null,"slowmode_seconds":number|null,"role":string|null,"permission":string|null,"value":string|null,"duration_minutes":number|null,"reason":string|null,"steps":[{"action":string,"name":string|null,"target":string|null,"parent":string|null,"topic":string|null,"description":string|null,"slowmode_seconds":number|null,"role":string|null,"permission":string|null,"value":string|null}]}.',
       "For a clear request containing multiple server changes, use action multi_step and return 2 to 6 ordered steps. Multi-step plans may contain create_text_channel, create_voice_channel, create_stage_channel, create_spoiler_channel, create_category, rename_channel, edit_channel, move_channel, create_role, rename_role, move_role, and set_role_permission. Never include deletion or moderation in a multi-step plan.",
-      "Only act on clear requests, not questions or hypotheticals.",
+      "Only act on clear requests, not questions or hypotheticals. Discord mentions in the user's request are authoritative identifiers: preserve channel mention IDs (<#...>), role mention IDs (<@&...>), and member mention IDs (<@...>) in the corresponding JSON fields. Never replace a mentioned object with another object that merely has a similar name. For a move request with two channel mentions, the first is the channel to move and the second is the destination; for moving roles, the first role is moved and the second is the reference role.",
       "Create channel/category uses name and optional parent. create_stage_channel creates a Discord Stage channel (GuildStageVoice); if the server is not a Community server, Discord may reject it. create_spoiler_channel creates a normal text channel visible to @everyone, with a clear spoiler-warning topic; do not make it private. Channel rename/delete uses target. edit_channel uses target plus any requested name, topic or description (both mean the Discord channel description), or slowmode_seconds (0 to 21600). Put description text in topic; if using the description JSON key, set description and leave topic null. Do not invent fields the user did not request. Moving a channel uses target for the exact channel name and parent for the exact destination category name; use parent 'none' only when explicitly moving it out of a category. Role create uses name. Role rename/delete uses target and rename also new name.",
       "Channel permission changes and server role permission changes are different actions. Use set_channel_role_permission only when a channel is named; use set_role_permission for a server-wide role permission. For set_role_permission, role is the exact existing role name, permission is a canonical supported permission name, and value is exactly allow or deny. Understand natural wording such as 'let the Gamer role chat', 'give Members permission to view channels', 'stop Helpers from sending messages', 'turn off reactions for Muted', and 'allow slash commands for Mods'. Map chat/send messages=SendMessages, see channels=ViewChannel, read old messages=ReadMessageHistory, react=AddReactions, upload files=AttachFiles, post links=EmbedLinks, join voice=Connect, speak in voice=Speak, use slash commands=UseApplicationCommands. Use deny for remove, revoke, disable, stop, or take away; use allow for give, grant, enable, or let them. Moving a role uses target as the role to move, parent as the reference role, and value above or below. Role assignment/removal uses target as an explicit Discord user ID or mention and role as the exact existing role name.",
       "Allowed channel permissions: ViewChannel, SendMessages, ReadMessageHistory, AddReactions, AttachFiles, EmbedLinks, ManageMessages, Connect, Speak, UseVAD.",
@@ -440,15 +440,16 @@ function resolveDiscordMentions(plan, prompt, guild, currentChannel) {
     if (!step || typeof step !== "object") return step;
     const next = { ...step };
     const action = next.action;
-    if (["rename_channel", "edit_channel", "delete_channel", "set_channel_role_permission"].includes(action) && !next.target && channels[ci]) next.target = channels[ci].id;
+    if (["rename_channel", "edit_channel", "delete_channel", "set_channel_role_permission"].includes(action) && channels.length) next.target = channels[Math.min(ci, channels.length - 1)].id;
+    if (["create_text_channel", "create_voice_channel", "create_stage_channel", "create_spoiler_channel"].includes(action) && !next.parent && channels.length) next.parent = channels[Math.min(ci, channels.length - 1)].id;
     if (action === "move_channel") {
-      if (!next.target && channels[ci]) next.target = channels[ci].id;
-      if (!next.parent && channels[ci + 1]) next.parent = channels[ci + 1].id;
+      if (channels[ci]) next.target = channels[ci].id;
+      if (channels[ci + 1]) next.parent = channels[ci + 1].id;
     }
-    if (["set_role_permission", "set_channel_role_permission", "assign_role", "remove_role"].includes(action) && !next.role && roles[ri]) next.role = roles[ri].id;
+    if (["set_role_permission", "set_channel_role_permission", "assign_role", "remove_role"].includes(action) && roles.length) next.role = roles[Math.min(ri, roles.length - 1)].id;
     if (action === "move_role") {
-      if (!next.target && roles[ri]) next.target = roles[ri].id;
-      if (!next.parent && roles[ri + 1]) next.parent = roles[ri + 1].id;
+      if (roles[ri]) next.target = roles[ri].id;
+      if (roles[ri + 1]) next.parent = roles[ri + 1].id;
     }
     if (["assign_role", "remove_role", "timeout_member", "kick_member", "ban_member"].includes(action) && !next.target && users.length) next.target = users[0];
     if (next.target === "this" && currentChannel?.id) next.target = currentChannel.id;
