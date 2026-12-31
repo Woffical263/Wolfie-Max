@@ -832,6 +832,47 @@ function buildSettingsPanel(guildId, userId, page = "home") {
   return { embeds: [new EmbedBuilder().setColor(0x3498db).setTitle(selected.title).setDescription(selected.body).setFooter({text:"Only you can see this settings panel."})], components: rows, flags: MessageFlags.Ephemeral };
 }
 client.on(Events.InteractionCreate, async interaction => {
+  if (interaction.isButton() && interaction.customId.startsWith("wolfsettings:")) {
+    const parts = interaction.customId.split(":");
+    const action = parts[1];
+    const ownerId = parts[parts.length - 1];
+    if (ownerId !== interaction.user.id) return interaction.reply({content:"This panel belongs to another member. Run `/settings` to open your own.",flags:MessageFlags.Ephemeral});
+    if (!interaction.guildId) return interaction.reply({content:"Settings are only available in a server.",flags:MessageFlags.Ephemeral});
+    const settings = getSettings(interaction.guildId);
+    if (["home","ai","privacy","safety","autopilot","moderation","memory","system"].includes(action)) return interaction.update(buildSettingsPanel(interaction.guildId,interaction.user.id,action));
+    const kind = action.split(":")[0]; const value = action.split(":")[1];
+    if (["mode","style","personality"].includes(kind)) {
+      if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) return interaction.reply({content:"You need Manage Server permission to change these settings.",flags:MessageFlags.Ephemeral});
+      if (kind === "mode") settings.outputMode = value;
+      if (kind === "style") settings.responseStyle = value;
+      if (kind === "personality") settings.personality = value;
+      saveSettings(); return interaction.update(buildSettingsPanel(interaction.guildId,interaction.user.id,"ai"));
+    }
+    if (kind === "toggle" && value === "privacy") {
+      const key = interaction.guildId + ":" + interaction.user.id;
+      if (optedOutUsers.has(key)) optedOutUsers.delete(key); else optedOutUsers.add(key);
+      savePrivacy();
+      for (const [historyKey, history] of conversations) if (historyKey.startsWith(interaction.guildId + ":")) conversations.set(historyKey,history.filter(entry => entry.authorId !== interaction.user.id));
+      return interaction.update(buildSettingsPanel(interaction.guildId,interaction.user.id,"privacy"));
+    }
+    if (kind === "toggle" && value === "serverContext") {
+      if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) return interaction.reply({content:"You need Manage Server permission to change server-wide privacy.",flags:MessageFlags.Ephemeral});
+      settings.serverContextEnabled = !settings.serverContextEnabled;
+      if (!settings.serverContextEnabled) for (const key of conversations.keys()) if (key.startsWith(interaction.guildId + ":")) conversations.delete(key);
+      saveSettings(); return interaction.update(buildSettingsPanel(interaction.guildId,interaction.user.id,"privacy"));
+    }
+    if (kind === "toggle" && value === "confirmations") {
+      if (interaction.user.id !== interaction.guild.ownerId) return interaction.reply({content:"Only the Discord server owner can change confirmation requirements.",flags:MessageFlags.Ephemeral});
+      settings.requireConfirmations = !settings.requireConfirmations; saveSettings();
+      return interaction.update(buildSettingsPanel(interaction.guildId,interaction.user.id,"safety"));
+    }
+    if (kind === "toggle" && value === "autopilot") {
+      if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) return interaction.reply({content:"You need Manage Server permission to configure Autopilot.",flags:MessageFlags.Ephemeral});
+      settings.autopilotChannelId = null; saveSettings();
+      return interaction.update(buildSettingsPanel(interaction.guildId,interaction.user.id,"autopilot"));
+    }
+    return interaction.reply({content:"That settings action is unavailable.",flags:MessageFlags.Ephemeral});
+  }
   if (!interaction.isChatInputCommand()) return;
 
   if (interaction.commandName === "status") {
@@ -954,26 +995,8 @@ client.on(Events.InteractionCreate, async interaction => {
   }
 
   if (interaction.commandName === "settings") {
-    if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
-      return interaction.reply({ content: "You need the Manage Server permission to change settings.", flags: MessageFlags.Ephemeral });
-    }
-    const mode = interaction.options.getString("mode", true);
-    const style = interaction.options.getString("style");
-    const personality = interaction.options.getString("personality");
-    const settings = getSettings(interaction.guildId);
-    settings.outputMode = mode;
-    if (style) settings.responseStyle = style;
-    if (personality) settings.personality = personality;
-    saveSettings();
-    const labels = { auto: "Automatic", messages: "Normal messages", embeds: "Embeds only" };
-    const styleLabels = { bot: "Bot-like", natural: "Natural" };
-    const personalityLabels = { friendly: "Friendly", professional: "Professional", funny: "Funny", strict: "Strict" };
-    return interaction.reply({
-      content: "Wolfie Max reply mode is **" + labels[mode] + "**." +
-        " Response style: **" + styleLabels[settings.responseStyle] + "**." +
-        " Personality: **" + personalityLabels[settings.personality] + "**.",
-      flags: MessageFlags.Ephemeral
-    });
+    if (!interaction.guildId) return interaction.reply({content:"Open settings inside a Discord server.",flags:MessageFlags.Ephemeral});
+    return interaction.reply(buildSettingsPanel(interaction.guildId,interaction.user.id,"home"));
   }
 
   if (interaction.commandName === "autopilot") {
