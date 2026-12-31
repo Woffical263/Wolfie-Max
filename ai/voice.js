@@ -75,12 +75,12 @@ async function createSpeech(text) {
   return Buffer.from(await response.arrayBuffer());
 }
 
-async function speak(session, text) {
+async function speak(session, text, userId) {
   if (!text || session.closed) return false;
   session.speechQueue = session.speechQueue.then(async () => {
-    if (session.closed) return;
+    if (session.closed || !session.consented.has(userId)) return;
     const audio = await createSpeech(text);
-    if (session.closed) return;
+    if (session.closed || !session.consented.has(userId)) return;
     const resource = createAudioResource(Readable.from([audio]), { inputType: StreamType.Arbitrary });
     await new Promise(resolve => {
       const timer = setTimeout(resolve, 60000);
@@ -148,7 +148,7 @@ function attachReceiver(session) {
           voiceChannel: session.voiceChannel
         });
         if (answer && session.consented.has(userId) && !session.closed) {
-          await speak(session, answer);
+          await speak(session, answer, userId);
         }
       } catch (error) {
         console.warn("[Wolfie Voice] Voice turn failed:", error.message);
