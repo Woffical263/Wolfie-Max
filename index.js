@@ -12,7 +12,7 @@ const path = require("node:path");
 // command. Prevent both launch paths from creating duplicate Discord clients.
 const instanceLockPath = path.join(__dirname, ".wolfie-max-instance.lock");
 let ownsInstanceLock = false;
-for (let attempt = 0; attempt < 2; attempt++) {
+for (let attempt = 0; attempt < 3; attempt++) {
   try {
     const lockFd = fs.openSync(instanceLockPath, "wx");
     fs.writeFileSync(lockFd, String(process.pid));
@@ -25,19 +25,18 @@ for (let attempt = 0; attempt < 2; attempt++) {
     try {
       existingPid = Number(fs.readFileSync(instanceLockPath, "utf8").trim());
     } catch {}
-    let existingProcessIsAlive = false;
+    let existingWolfieProcess = false;
     if (Number.isInteger(existingPid) && existingPid > 0 && existingPid !== process.pid) {
       try {
-        process.kill(existingPid, 0);
-        existingProcessIsAlive = true;
-      } catch (checkError) {
-        existingProcessIsAlive = checkError.code === "EPERM";
-      }
+        const commandLine = fs.readFileSync("/proc/" + existingPid + "/cmdline", "utf8").split("\\0").filter(Boolean);
+        existingWolfieProcess = commandLine.some((arg) => path.basename(arg) === "index.js");
+      } catch {}
     }
-    if (existingProcessIsAlive) {
-      console.log("[Wolfie Max] Another instance is already running (PID " + existingPid + "). This duplicate launch will exit.");
+    if (existingWolfieProcess) {
+      console.log("[Wolfie Max] Another Wolfie Max instance is already running (PID " + existingPid + "). This duplicate launch will exit.");
       process.exit(0);
     }
+    // The PID is stale or belongs to an unrelated process; clear the stale lock.
     try { fs.unlinkSync(instanceLockPath); } catch {}
   }
 }
