@@ -32,7 +32,7 @@ Never commit your real `.env` file or share API keys and bot tokens.
 - Persistent server memory through `/memory` (remember, list, forget). Only managers can manage facts; Wolfie does not automatically store conversations, and each server is limited to 50 saved facts.
 - `/status` diagnostics showing configured AI, search, and GIF providers without revealing credentials; this reports configuration, not live provider uptime.
 - Better conversational continuity using a small window of recent channel messages, while excluding members who opted out and respecting the server-wide shared-context setting.
-- Configurable moderation action logging through `/modlog`; successful Wolfie-issued timeouts, kicks, and bans can be recorded in a manager-selected text channel. This is logging, not automatic punishment.
+- Configurable moderation action logging through `/modlog`; successful Wolfie-issued timeouts, kicks, and bans can be recorded in a manager-selected text channel. It can also flag repeated identical messages for staff review. These are alerts and logs, not automatic punishments.
 - Members can use `/privacy opt_out:true` to exclude their messages from shared AI context, or opt back in. Server managers can use `/serverprivacy enabled:false` to disable shared context for the whole server; individual opt-outs are always respected.
 - Wolfie can use available custom server emojis naturally in responses.
 - Occasional context-aware GIF replies through KLIPY, using its high content-safety filter, direct media URLs, and required attribution. Configure `KLIPY_API_KEY` in the hosting environment to enable it; the feature stays off when the key is missing.
