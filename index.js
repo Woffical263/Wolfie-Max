@@ -265,6 +265,16 @@ const commands = [
           { name: "Hannah", value: "hannah" }
         ))),
   new SlashCommandBuilder()
+    .setName("music")
+    .setDescription("Play uploaded audio files in Wolfie's voice channel")
+    .addSubcommand(sub => sub.setName("play").setDescription("Add an uploaded audio file to the music queue")
+      .addAttachmentOption(option => option.setName("file").setDescription("Audio file (MP3, WAV, OGG, M4A, AAC, or FLAC; max 20 MB)").setRequired(true)))
+    .addSubcommand(sub => sub.setName("pause").setDescription("Pause the current track"))
+    .addSubcommand(sub => sub.setName("resume").setDescription("Resume the current track"))
+    .addSubcommand(sub => sub.setName("skip").setDescription("Skip the current track"))
+    .addSubcommand(sub => sub.setName("stop").setDescription("Stop playback and clear the queue"))
+    .addSubcommand(sub => sub.setName("queue").setDescription("Show the current track and upcoming uploads")),
+  new SlashCommandBuilder()
     .setName("status")
     .setDescription("Show Wolfie Max service configuration and runtime status"),
   new SlashCommandBuilder()
@@ -1703,6 +1713,39 @@ client.on(Events.InteractionCreate, async interaction => {
     if (action === "revoke") {
       voiceChat.setConsent(interaction.guildId, interaction.user.id, false);
       return interaction.editReply({ content: "Your voice consent has been revoked. Wolfie will stop processing your speech.", flags: MessageFlags.Ephemeral });
+    }
+  }
+
+  if (interaction.commandName === "music") {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    if (!interaction.guild) return interaction.editReply({ content: "Music is available in servers only." });
+    const action = interaction.options.getSubcommand();
+    const member = await interaction.guild.members.fetch(interaction.user.id).catch(() => null);
+    const session = voiceChat.getSession(interaction.guildId);
+    if (!session) return interaction.editReply({ content: "Wolfie is not connected to voice. Join a voice channel and run /voice join first." });
+    if (member?.voice?.channelId !== session.voiceChannel.id) {
+      return interaction.editReply({ content: "Join the same voice channel as Wolfie to control music." });
+    }
+    try {
+      if (action === "play") {
+        const attachment = interaction.options.getAttachment("file", true);
+        const result = await voiceChat.musicPlay(interaction.guildId, attachment, interaction.user.username);
+        return interaction.editReply({ content: "🎵 Added **" + result.title + "** to the queue (position " + result.position + ")." });
+      }
+      if (action === "pause") return interaction.editReply({ content: voiceChat.musicPause(interaction.guildId) ? "⏸️ Music paused." : "There isn't a track playing." });
+      if (action === "resume") return interaction.editReply({ content: voiceChat.musicResume(interaction.guildId) ? "▶️ Music resumed." : "There isn't a paused track to resume." });
+      if (action === "skip") return interaction.editReply({ content: voiceChat.musicSkip(interaction.guildId) ? "⏭️ Skipped to the next track." : "There isn't a track to skip." });
+      if (action === "stop") return interaction.editReply({ content: voiceChat.musicStop(interaction.guildId) ? "⏹️ Playback stopped and the queue was cleared." : "The music queue is already empty." });
+      if (action === "queue") {
+        const queue = voiceChat.musicQueue(interaction.guildId);
+        const lines = [];
+        if (queue.current) lines.push("🎶 **Now playing:** " + queue.current);
+        if (queue.queue.length) lines.push("**Up next:**\n" + queue.queue.slice(0, 15).map((title, i) => (i + 1) + ". " + title).join("\n"));
+        if (!lines.length) lines.push("The music queue is empty.");
+        return interaction.editReply({ content: lines.join("\n") });
+      }
+    } catch (error) {
+      return interaction.editReply({ content: "I couldn't play that upload: " + error.message });
     }
   }
 
