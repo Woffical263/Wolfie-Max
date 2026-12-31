@@ -237,6 +237,15 @@ function setConsent(guildId, userId, enabled) {
   session.activeStreams.delete(userId);
 }
 
+function pause(guildId) {
+  const session = sessions.get(guildId);
+  if (!session) return;
+  for (const stream of session.activeStreams.values()) stream.destroy();
+  session.activeStreams.clear();
+  for (const controller of session.transcriptionControllers.values()) controller.abort();
+  session.transcriptionControllers.clear();
+}
+
 function getSession(guildId) {
   return sessions.get(guildId) || null;
 }
@@ -249,4 +258,4 @@ function handleVoiceStateUpdate(oldState, newState) {
   }
 }
 
-module.exports = { join, stop, setConsent, getSession, handleVoiceStateUpdate };
+module.exports = { join, stop, pause, setConsent, getSession, handleVoiceStateUpdate };
