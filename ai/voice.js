@@ -10,8 +10,6 @@ const {
 } = require("@discordjs/voice");
 const prism = require("prism-media");
 const { Readable } = require("node:stream");
-const { spawn } = require("node:child_process");
-const ffmpegPath = require("ffmpeg-static");
 
 const sessions = new Map();
 const MAX_UTTERANCE_MS = 12000;
@@ -67,7 +65,7 @@ async function createSpeech(text) {
     body: JSON.stringify({
       model: process.env.GROQ_TTS_MODEL || "canopylabs/orpheus-v1-english",
       voice: process.env.GROQ_TTS_VOICE || "austin",
-      input: String(text).slice(0, 200),
+      input: "[slowly] " + String(text).slice(0, 190),
       response_format: "wav",
       sample_rate: 48000
     }),
@@ -78,37 +76,6 @@ async function createSpeech(text) {
     throw new Error("Groq speech generation returned HTTP " + response.status + (detail ? ": " + detail : ""));
   }
   return Buffer.from(await response.arrayBuffer());
-}
-
-async function slowAudioWithoutPitchShift(wavBuffer) {
-  if (!ffmpegPath) throw new Error("ffmpeg-static did not provide an FFmpeg binary.");
-  return new Promise((resolve, reject) => {
-    const ffmpeg = spawn(ffmpegPath, ["-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-filter:a", "atempo=0.5", "-ar", "48000", "-ac", "2", "-f", "wav", "pipe:1"], { stdio: ["pipe", "pipe", "pipe"] });
-    const output = [];
-    const errors = [];
-    let outputBytes = 0;
-    let settled = false;
-    const finish = (error, result) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (error) reject(error); else resolve(result);
-    };
-    const timer = setTimeout(() => { ffmpeg.kill("SIGKILL"); finish(new Error("Audio slowdown timed out.")); }, 30000);
-    ffmpeg.stdout.on("data", chunk => {
-      outputBytes += chunk.length;
-      if (outputBytes > 12 * 1024 * 1024) { ffmpeg.kill("SIGKILL"); finish(new Error("Slowed audio exceeded the output size limit.")); return; }
-      output.push(chunk);
-    });
-    ffmpeg.stderr.on("data", chunk => errors.push(chunk));
-    ffmpeg.on("error", error => finish(error));
-    ffmpeg.on("close", code => {
-      if (code !== 0) finish(new Error("FFmpeg audio slowdown failed: " + Buffer.concat(errors).toString("utf8").slice(0, 300)));
-      else finish(null, Buffer.concat(output));
-    });
-    ffmpeg.stdin.on("error", error => { if (error.code !== "EPIPE") finish(error); });
-    ffmpeg.stdin.end(wavBuffer);
-  });
 }
 
 function splitSpeech(text) {
@@ -146,8 +113,7 @@ async function speak(session, text, userId) {
   session.speechQueue = session.speechQueue.then(async () => {
     for (const chunk of chunks) {
       if (session.closed || !session.consented.has(userId)) return;
-      const generatedAudio = await createSpeech(chunk);
-      const audio = await slowAudioWithoutPitchShift(generatedAudio);
+      const audio = await createSpeech(chunk);
       if (session.closed || !session.consented.has(userId)) return;
       const resource = createAudioResource(Readable.from([audio]), { inputType: StreamType.Arbitrary });
       await new Promise(resolve => {
