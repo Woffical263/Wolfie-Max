@@ -1028,7 +1028,7 @@ client.on(Events.InteractionCreate, async interaction => {
     if (kind === "toggle" && value === "serverContext") {
       if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) return interaction.reply({content:"You need Manage Server permission to change server-wide privacy.",flags:MessageFlags.Ephemeral});
       settings.serverContextEnabled = !settings.serverContextEnabled;
-      if (!settings.serverContextEnabled) for (const key of conversations.keys()) if (key.startsWith(interaction.guildId + ":")) conversations.delete(key);
+      if (!settings.serverContextEnabled) { voiceChat.pause(interaction.guildId); for (const key of conversations.keys()) if (key.startsWith(interaction.guildId + ":")) conversations.delete(key); }
       saveSettings(); return interaction.update(buildSettingsPanel(interaction.guildId,interaction.user.id,"privacy",interaction.memberPermissions,interaction.user.id === interaction.guild?.ownerId));
     }
     if (kind === "toggle" && value === "confirmations") {
@@ -1215,7 +1215,7 @@ client.on(Events.InteractionCreate, async interaction => {
     const enabled = interaction.options.getBoolean("enabled", true);
     getSettings(interaction.guildId).serverContextEnabled = enabled;
     saveSettings();
-    if (!enabled) for (const key of conversations.keys()) if (key.startsWith(interaction.guildId + ":channel:")) conversations.delete(key);
+    if (!enabled) { voiceChat.pause(interaction.guildId); for (const key of conversations.keys()) if (key.startsWith(interaction.guildId + ":channel:")) conversations.delete(key); }
     return interaction.reply({ content: enabled ? "Shared AI context is enabled for this server. Individual opt-outs remain respected." : "Shared AI context is disabled for this server, and current in-memory channel context has been cleared.", flags: MessageFlags.Ephemeral });
   }
 
