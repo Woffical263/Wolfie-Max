@@ -598,7 +598,9 @@ const KLIPY_BASE_URL = "https://api.klipy.com/api/v1/";
 const KLIPY_CHANNEL_COOLDOWN_MS = 8 * 60 * 1000;
 
 function getGifSearchQuery(prompt, response) {
-  const combined = (String(prompt || "") + " " + String(response || "")).toLowerCase();
+  const userPrompt = String(prompt || "").toLowerCase();
+  const combined = (userPrompt + " " + String(response || "")).toLowerCase();
+  if (/\b(random|send|show|give me|another)\b.{0,24}\bgifs?\b|\bgifs?\b.{0,24}\b(random|please|now)\b/.test(userPrompt)) return "random reaction";
   if (/\b(lol|lmao|haha|hahaha|funny|joke|bruh|meme)\b/.test(combined)) return "funny reaction";
   if (/\b(congratulations|congrats|won|winner|success|lets go|let's go|awesome|great job)\b/.test(combined)) return "celebration reaction";
   if (/\b(wow|omg|no way|seriously|surprised|shocked)\b/.test(combined)) return "surprised reaction";
@@ -609,7 +611,9 @@ function getGifSearchQuery(prompt, response) {
 async function maybeSendKlipyGif(target, guildId, userId, prompt, response) {
   if (!KLIPY_API_KEY || !guildId || !target?.send) return;
   const query = getGifSearchQuery(prompt, response);
-  if (!query || Math.random() > 0.22) return;
+  if (!query) return;
+  const explicitGifRequest = /\b(random|send|show|give me|another)\b.{0,24}\bgifs?\b|\bgifs?\b.{0,24}\b(random|please|now)\b/i.test(String(prompt || ""));
+  if (!explicitGifRequest && Math.random() > 0.22) return;
 
   const cooldownKey = guildId + ":" + target.id;
   const now = Date.now();
