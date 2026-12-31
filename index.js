@@ -829,7 +829,7 @@ function buildSettingsPanel(guildId, userId, page = "home") {
   const rows = [];
   for (let i=0; i<selected.buttons.length; i+=5) { const row = new ActionRowBuilder(); for (const [action,label,style] of selected.buttons.slice(i,i+5)) row.addComponents(new ButtonBuilder().setCustomId("wolfsettings:"+action+":"+userId).setLabel(label).setStyle(style)); rows.push(row); }
   if (page !== "home") rows.push(new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId("wolfsettings:home:"+userId).setLabel("Back to settings").setStyle(ButtonStyle.Secondary)));
-  return { embeds: [new EmbedBuilder().setColor(0x3498db).setTitle(selected.title).setDescription(selected.body).setFooter({text:"Only you can see this settings panel."})], components: rows, flags: MessageFlags.Ephemeral };
+  return { embeds: [new EmbedBuilder().setColor(0x3498db).setTitle(selected.title).setDescription(selected.body).setFooter({text:"Only you can see this settings panel."})], components: rows };
 }
 client.on(Events.InteractionCreate, async interaction => {
   if (interaction.isButton() && interaction.customId.startsWith("wolfsettings:")) {
@@ -996,7 +996,7 @@ client.on(Events.InteractionCreate, async interaction => {
 
   if (interaction.commandName === "settings") {
     if (!interaction.guildId) return interaction.reply({content:"Open settings inside a Discord server.",flags:MessageFlags.Ephemeral});
-    return interaction.reply(buildSettingsPanel(interaction.guildId,interaction.user.id,"home"));
+    return interaction.reply({ ...buildSettingsPanel(interaction.guildId,interaction.user.id,"home"), flags: MessageFlags.Ephemeral });
   }
 
   if (interaction.commandName === "autopilot") {
