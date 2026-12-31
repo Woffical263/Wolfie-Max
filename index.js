@@ -592,7 +592,6 @@ client.on(Events.InteractionCreate, async interaction => {
 client.on(Events.MessageCreate, async message => {
   if (!message.guild || message.author.bot || !message.content.trim()) return;
   const settings = getSettings(message.guild.id);
-  if (!settings.autopilotChannelId || message.channel.id !== settings.autopilotChannelId) return;
 
   const mentioned = message.mentions.has(client.user);
   const addressedByName = /^(?:hey\s+)?wolfie(?:\s+max)?[,:]?(?:\s|$)/i.test(message.content.trim());
@@ -611,14 +610,19 @@ client.on(Events.MessageCreate, async message => {
   const pendingKey = message.guild.id + ":" + message.author.id;
   const hasPendingConfirmation = pendingActions.has(pendingKey);
   const directlyAddressed = mentioned || addressedByName || repliedToBot || hasPendingConfirmation;
+  const autopilotEnabledHere = Boolean(settings.autopilotChannelId && message.channel.id === settings.autopilotChannelId);
+  // Direct mentions, replies, and confirmations work in every server channel.
+  // Only unsolicited participation is limited to the configured Autopilot channel.
+  if (!directlyAddressed && !autopilotEnabledHere) return;
 
   const now = Date.now();
   const userKey = "user:" + message.guild.id + ":" + message.author.id;
   const channelKey = "channel:" + message.channel.id;
   const activity = settings.autopilotMode || "balanced";
-  const userCooldown = activity === "quiet" ? 20000 : activity === "active" ? 5000 : AUTOPILOT_USER_COOLDOWN_MS;
-  const channelCooldown = activity === "quiet" ? 12000 : activity === "active" ? 3000 : AUTOPILOT_CHANNEL_COOLDOWN_MS;
-  if (!hasPendingConfirmation && (
+  const userCooldown = activity === "quiet" ? 20000 : activity === "active" ? 5000 : activity === "adaptive" ? 12000 : AUTOPILOT_USER_COOLDOWN_MS;
+  const channelCooldown = activity === "quiet" ? 12000 : activity === "active" ? 3000 : activity === "adaptive" ? 10000 : AUTOPILOT_CHANNEL_COOLDOWN_MS;
+  // Autopilot cooldowns must never block a direct mention, reply, or confirmation.
+  if (!directlyAddressed && (
       now - (autopilotCooldowns.get(userKey) || 0) < userCooldown ||
       now - (autopilotCooldowns.get(channelKey) || 0) < channelCooldown
   )) return;
@@ -632,7 +636,8 @@ client.on(Events.MessageCreate, async message => {
     prompt = "The user is replying directly to your previous message. Your previous message was:\n" +
       repliedMessage.content.slice(0, 1200) + "\n\nTheir reply: " + (prompt || message.content);
   }
-  if (!prompt && !hasPendingConfirmation) return;
+  if (!prompt && !hasPendingConfirmation && !mentioned) return;
+  if (!prompt && mentioned) prompt = "You were mentioned. Briefly ask what the user needs help with.";
 
   try {
     if (!directlyAddressed) {
