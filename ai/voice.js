@@ -63,15 +63,18 @@ async function createSpeech(text) {
       "Content-Type": "application/json"
     },
     body: JSON.stringify({
-      model: process.env.GROQ_TTS_MODEL || "playai-tts",
-      voice: process.env.GROQ_TTS_VOICE || "Fritz-PlayAI",
-      input: String(text).slice(0, 700),
+      model: process.env.GROQ_TTS_MODEL || "canopylabs/orpheus-v1-english",
+      voice: process.env.GROQ_TTS_VOICE || "austin",
+      input: String(text).slice(0, 200),
       response_format: "wav",
       sample_rate: 48000
     }),
     signal: AbortSignal.timeout(30000)
   });
-  if (!response.ok) throw new Error("Groq speech generation returned HTTP " + response.status);
+  if (!response.ok) {
+    const detail = (await response.text().catch(() => "")).slice(0, 500);
+    throw new Error("Groq speech generation returned HTTP " + response.status + (detail ? ": " + detail : ""));
+  }
   return Buffer.from(await response.arrayBuffer());
 }
 
