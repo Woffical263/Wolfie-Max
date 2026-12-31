@@ -812,24 +812,85 @@ function getExplicitGifFailureMessage(result) {
   return "I couldn't fetch a GIF from KLIPY right now. Please try again in a little while.";
 }
 
-function buildSettingsPanel(guildId, userId, page = "home") {
+function buildSettingsPanel(guildId, userId, page = "home", memberPermissions = null, isOwner = false) {
   const settings = getSettings(guildId);
   const optedOut = optedOutUsers.has(guildId + ":" + userId);
+  const canManage = Boolean(memberPermissions?.has(PermissionFlagsBits.ManageGuild));
+  const savedFacts = (serverMemory.get(guildId) || []).length;
   const pages = {
-    home: { title: "Wolfie Max • Settings", body: "Choose a section below. Changes save immediately.", buttons: [["ai","AI & Personality",ButtonStyle.Primary],["privacy","Privacy",ButtonStyle.Secondary],["safety","Safety",ButtonStyle.Secondary],["autopilot","Autopilot",ButtonStyle.Secondary],["moderation","Moderation",ButtonStyle.Secondary],["memory","Memory",ButtonStyle.Secondary],["system","System Status",ButtonStyle.Secondary]] },
-    ai: { title: "AI & Personality", body: "**Output:** " + settings.outputMode + "\n**Style:** " + settings.responseStyle + "\n**Preset:** " + settings.personality + "\n**Custom personality:** " + (settings.customPersonality ? "Configured" : "Not set") + "\nUse `/personality` for custom instructions.", buttons: [["mode:auto","Auto",ButtonStyle.Primary],["mode:messages","Messages",ButtonStyle.Secondary],["mode:embeds","Embeds",ButtonStyle.Secondary],["style:natural","Natural",ButtonStyle.Secondary],["style:bot","Bot-like",ButtonStyle.Secondary],["personality:friendly","Friendly",ButtonStyle.Secondary],["personality:professional","Professional",ButtonStyle.Secondary],["personality:funny","Funny",ButtonStyle.Secondary],["personality:strict","Strict",ButtonStyle.Secondary]] },
-    privacy: { title: "Privacy", body: "**Server context:** " + (settings.serverContextEnabled ? "Enabled" : "Disabled") + "\n**Your opt-out:** " + (optedOut ? "Enabled" : "Disabled"), buttons: [["toggle:serverContext",settings.serverContextEnabled ? "Disable server context" : "Enable server context",ButtonStyle.Secondary],["toggle:privacy",optedOut ? "Opt back in" : "Opt out",ButtonStyle.Primary]] },
-    safety: { title: "Safety", body: "**Action confirmations:** " + (settings.requireConfirmations ? "Enabled" : "Disabled") + "\nOnly the Discord server owner can change this. Discord permissions and role hierarchy always apply.", buttons: [["toggle:confirmations",settings.requireConfirmations ? "Turn confirmations off" : "Turn confirmations on",ButtonStyle.Danger]] },
-    autopilot: { title: "Autopilot", body: "**Status:** " + (settings.autopilotChannelId ? "Enabled in <#" + settings.autopilotChannelId + ">" : "Disabled") + "\n**Activity:** " + settings.autopilotMode + "\nUse `/autopilot` to select its channel and activity level.", buttons: settings.autopilotChannelId ? [["toggle:autopilot","Disable Autopilot",ButtonStyle.Primary]] : [] },
-    moderation: { title: "Moderation", body: "**Log channel:** " + (settings.modLogChannelId ? "<#" + settings.modLogChannelId + ">" : "Not configured") + "\nUse `/modlog` to configure it. Spam alerts are review-only.", buttons: [] },
-    memory: { title: "Server Memory", body: "**Saved facts:** " + (serverMemory.get(guildId) || []).length + " / 50\nUse `/memory` to remember, list, and forget facts.", buttons: [] },
-    system: { title: "System Status", body: "**Uptime:** " + Math.floor(process.uptime()/60) + " minutes\n**AI keys configured:** " + ["GROQ_API_KEY","OPENROUTER_API_KEY","CLOUDFLARE_API_TOKEN"].filter(key => !!process.env[key]).length + "\n**Search keys configured:** " + ["TAVILY_API_KEY","SERPER_API_KEY"].filter(key => !!process.env[key]).length + "\n**KLIPY:** " + (process.env.KLIPY_API_KEY ? "Configured" : "Not configured"), buttons: [] }
+    home: { title: "Wolfie Max Settings", body: [
+      "Choose a section below. Each page explains what the setting does and who can change it.",
+      "",
+      "**AI & Replies** — reply format, tone, and personality.",
+      "**Privacy** — personal opt-out and server-wide context.",
+      "**Safety** — confirmation prompts before sensitive changes.",
+      "**Autopilot** — where Wolfie can join conversations.",
+      "**Moderation Logs** — where action records are sent.",
+      "**Server Memory** — facts managers have explicitly saved.",
+      "**System Status** — provider setup and uptime."
+    ].join("\n"), buttons: [["ai","AI & Replies",ButtonStyle.Primary],["privacy","Privacy",ButtonStyle.Secondary],["safety","Safety",ButtonStyle.Secondary],["autopilot","Autopilot",ButtonStyle.Secondary],["moderation","Moderation Logs",ButtonStyle.Secondary],["memory","Server Memory",ButtonStyle.Secondary],["system","System Status",ButtonStyle.Secondary]] },
+    ai: { title: "AI & Replies", body: [
+      "**Reply format:** " + ({auto:"Automatic",messages:"Plain messages",embeds:"Embeds"}[settings.outputMode] || "Automatic"),
+      "**Reply tone:** " + ({natural:"Natural conversation",bot:"Classic bot style"}[settings.responseStyle] || settings.responseStyle),
+      "**Personality preset:** " + settings.personality,
+      "**Custom instructions:** " + (settings.customPersonality ? "Set (use /personality with reset to clear)" : "Not set"),
+      "",
+      canManage ? "Use the buttons to change these server-wide settings. Changes save immediately." : "View only: Manage Server permission is needed to change these server-wide settings.",
+      "For a custom personality description, a manager can use /personality."
+    ].join("\n"), buttons: canManage ? [["mode:auto","Automatic format",ButtonStyle.Primary],["mode:messages","Plain messages",ButtonStyle.Secondary],["mode:embeds","Embeds",ButtonStyle.Secondary],["style:natural","Natural tone",ButtonStyle.Secondary],["style:bot","Bot style",ButtonStyle.Secondary],["personality:friendly","Friendly",ButtonStyle.Secondary],["personality:professional","Professional",ButtonStyle.Secondary],["personality:funny","Funny",ButtonStyle.Secondary],["personality:strict","Strict",ButtonStyle.Secondary]] : [] },
+    privacy: { title: "Privacy", body: [
+      "**Your personal setting:** " + (optedOut ? "Opted out" : "Included when server context is enabled"),
+      "This controls whether your messages are added to shared AI conversation context.",
+      "",
+      "**Server-wide context:** " + (settings.serverContextEnabled ? "Enabled" : "Disabled"),
+      "When disabled, Wolfie does not use shared channel history for AI replies.",
+      "",
+      "You can change your personal setting below. Manage Server permission is needed to change the server-wide setting."
+    ].join("\n"), buttons: [...(canManage ? [["toggle:serverContext",settings.serverContextEnabled ? "Turn server context off" : "Turn server context on",ButtonStyle.Secondary]] : []),["toggle:privacy",optedOut ? "Opt back in" : "Opt out of shared context",ButtonStyle.Primary]] },
+    safety: { title: "Safety & Confirmations", body: [
+      "**Confirmation prompts:** " + (settings.requireConfirmations ? "On" : "Off"),
+      "When on, Wolfie asks before sensitive or destructive server changes.",
+      "",
+      "Only the Discord server owner can change this setting.",
+      "Turning confirmations off does not bypass Discord permissions, the bot's permissions, or role hierarchy."
+    ].join("\n"), buttons: isOwner ? [["toggle:confirmations",settings.requireConfirmations ? "Turn confirmations off" : "Turn confirmations on",ButtonStyle.Danger]] : [] },
+    autopilot: { title: "Smart Autopilot", body: [
+      "**Status:** " + (settings.autopilotChannelId ? "On in <#" + settings.autopilotChannelId + ">" : "Off"),
+      "**Activity:** " + ({quiet:"Quiet — joins only when clearly useful",balanced:"Balanced — joins useful conversations",active:"Active — joins more often",adaptive:"Adaptive — adjusts to the conversation"}[settings.autopilotMode] || settings.autopilotMode),
+      "",
+      "Autopilot only controls unsolicited replies in its selected channel. Direct mentions and replies to Wolfie can still work elsewhere.",
+      "A manager can use /autopilot to choose the channel and activity level."
+    ].join("\n"), buttons: canManage && settings.autopilotChannelId ? [["toggle:autopilot","Turn Autopilot off",ButtonStyle.Danger]] : [] },
+    moderation: { title: "Moderation Logs", body: [
+      "**Log channel:** " + (settings.modLogChannelId ? "<#" + settings.modLogChannelId + ">" : "Not configured"),
+      "Wolfie can record successful moderation actions here. Repeated-message alerts are review-only and do not automatically punish anyone.",
+      "",
+      canManage ? "Use /modlog to select a text channel or turn logging off." : "Manage Server permission is needed to configure moderation logs."
+    ].join("\n"), buttons: [] },
+    memory: { title: "Server Memory", body: [
+      "**Saved facts:** " + savedFacts + " / 50",
+      "These are facts explicitly saved by a server manager. Wolfie does not automatically save conversations.",
+      "",
+      canManage ? "Use /memory to remember, list, or forget a fact." : "Manage Server permission is needed to manage saved facts."
+    ].join("\n"), buttons: [] },
+    system: { title: "System Status", body: [
+      "**Uptime:** " + Math.floor(process.uptime()/60) + " minutes",
+      "**AI providers configured:** " + ["GROQ_API_KEY","OPENROUTER_API_KEY","CLOUDFLARE_API_TOKEN"].filter(key => !!process.env[key]).length + " / 3",
+      "**Web search configured:** " + (process.env.TAVILY_API_KEY || process.env.SERPER_API_KEY ? "Yes" : "No"),
+      "**GIF provider configured:** " + (process.env.KLIPY_API_KEY ? "Yes" : "No"),
+      "",
+      "This checks whether credentials are configured, not whether each service is responding. Secret values are never shown."
+    ].join("\n"), buttons: [] }
   };
   const selected = pages[page] || pages.home;
   const rows = [];
-  for (let i=0; i<selected.buttons.length; i+=5) { const row = new ActionRowBuilder(); for (const [action,label,style] of selected.buttons.slice(i,i+5)) row.addComponents(new ButtonBuilder().setCustomId("wolfsettings:"+action+":"+userId).setLabel(label).setStyle(style)); rows.push(row); }
-  if (page !== "home") rows.push(new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId("wolfsettings:home:"+userId).setLabel("Back to settings").setStyle(ButtonStyle.Secondary)));
-  return { embeds: [new EmbedBuilder().setColor(0x3498db).setTitle(selected.title).setDescription(selected.body).setFooter({text:"Only you can see this settings panel."})], components: rows };
+  for (let i=0; i<selected.buttons.length; i+=5) {
+    const row = new ActionRowBuilder();
+    for (const [action,label,style] of selected.buttons.slice(i,i+5)) row.addComponents(new ButtonBuilder().setCustomId("wolfsettings:"+action+":"+userId).setLabel(label).setStyle(style));
+    rows.push(row);
+  }
+  if (page !== "home") rows.push(new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId("wolfsettings:home:"+userId).setLabel("← Settings home").setStyle(ButtonStyle.Secondary)));
+  return { embeds: [new EmbedBuilder().setColor(0x3498db).setTitle(selected.title).setDescription(selected.body).setFooter({text:"Private panel • Changes save immediately"})], components: rows };
 }
 client.on(Events.InteractionCreate, async interaction => {
   if (interaction.isButton() && interaction.customId.startsWith("wolfsettings:")) {
@@ -839,37 +900,37 @@ client.on(Events.InteractionCreate, async interaction => {
     if (ownerId !== interaction.user.id) return interaction.reply({content:"This panel belongs to another member. Run `/settings` to open your own.",flags:MessageFlags.Ephemeral});
     if (!interaction.guildId) return interaction.reply({content:"Settings are only available in a server.",flags:MessageFlags.Ephemeral});
     const settings = getSettings(interaction.guildId);
-    if (["home","ai","privacy","safety","autopilot","moderation","memory","system"].includes(action)) return interaction.update(buildSettingsPanel(interaction.guildId,interaction.user.id,action));
+    if (["home","ai","privacy","safety","autopilot","moderation","memory","system"].includes(action)) return interaction.update(buildSettingsPanel(interaction.guildId,interaction.user.id,action,interaction.memberPermissions,interaction.user.id === interaction.guild?.ownerId));
     const kind = action.split(":")[0]; const value = action.split(":")[1];
     if (["mode","style","personality"].includes(kind)) {
       if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) return interaction.reply({content:"You need Manage Server permission to change these settings.",flags:MessageFlags.Ephemeral});
       if (kind === "mode") settings.outputMode = value;
       if (kind === "style") settings.responseStyle = value;
       if (kind === "personality") settings.personality = value;
-      saveSettings(); return interaction.update(buildSettingsPanel(interaction.guildId,interaction.user.id,"ai"));
+      saveSettings(); return interaction.update(buildSettingsPanel(interaction.guildId,interaction.user.id,"ai",interaction.memberPermissions,interaction.user.id === interaction.guild?.ownerId));
     }
     if (kind === "toggle" && value === "privacy") {
       const key = interaction.guildId + ":" + interaction.user.id;
       if (optedOutUsers.has(key)) optedOutUsers.delete(key); else optedOutUsers.add(key);
       savePrivacy();
       for (const [historyKey, history] of conversations) if (historyKey.startsWith(interaction.guildId + ":")) conversations.set(historyKey,history.filter(entry => entry.authorId !== interaction.user.id));
-      return interaction.update(buildSettingsPanel(interaction.guildId,interaction.user.id,"privacy"));
+      return interaction.update(buildSettingsPanel(interaction.guildId,interaction.user.id,"privacy",interaction.memberPermissions,interaction.user.id === interaction.guild?.ownerId));
     }
     if (kind === "toggle" && value === "serverContext") {
       if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) return interaction.reply({content:"You need Manage Server permission to change server-wide privacy.",flags:MessageFlags.Ephemeral});
       settings.serverContextEnabled = !settings.serverContextEnabled;
       if (!settings.serverContextEnabled) for (const key of conversations.keys()) if (key.startsWith(interaction.guildId + ":")) conversations.delete(key);
-      saveSettings(); return interaction.update(buildSettingsPanel(interaction.guildId,interaction.user.id,"privacy"));
+      saveSettings(); return interaction.update(buildSettingsPanel(interaction.guildId,interaction.user.id,"privacy",interaction.memberPermissions,interaction.user.id === interaction.guild?.ownerId));
     }
     if (kind === "toggle" && value === "confirmations") {
       if (interaction.user.id !== interaction.guild.ownerId) return interaction.reply({content:"Only the Discord server owner can change confirmation requirements.",flags:MessageFlags.Ephemeral});
       settings.requireConfirmations = !settings.requireConfirmations; saveSettings();
-      return interaction.update(buildSettingsPanel(interaction.guildId,interaction.user.id,"safety"));
+      return interaction.update(buildSettingsPanel(interaction.guildId,interaction.user.id,"safety",interaction.memberPermissions,interaction.user.id === interaction.guild?.ownerId));
     }
     if (kind === "toggle" && value === "autopilot") {
       if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) return interaction.reply({content:"You need Manage Server permission to configure Autopilot.",flags:MessageFlags.Ephemeral});
       settings.autopilotChannelId = null; saveSettings();
-      return interaction.update(buildSettingsPanel(interaction.guildId,interaction.user.id,"autopilot"));
+      return interaction.update(buildSettingsPanel(interaction.guildId,interaction.user.id,"autopilot",interaction.memberPermissions,interaction.user.id === interaction.guild?.ownerId));
     }
     return interaction.reply({content:"That settings action is unavailable.",flags:MessageFlags.Ephemeral});
   }
@@ -996,7 +1057,7 @@ client.on(Events.InteractionCreate, async interaction => {
 
   if (interaction.commandName === "settings") {
     if (!interaction.guildId) return interaction.reply({content:"Open settings inside a Discord server.",flags:MessageFlags.Ephemeral});
-    return interaction.reply({ ...buildSettingsPanel(interaction.guildId,interaction.user.id,"home"), flags: MessageFlags.Ephemeral });
+    return interaction.reply({ ...buildSettingsPanel(interaction.guildId,interaction.user.id,"home",interaction.memberPermissions,interaction.user.id === interaction.guild?.ownerId), flags: MessageFlags.Ephemeral });
   }
 
   if (interaction.commandName === "autopilot") {
