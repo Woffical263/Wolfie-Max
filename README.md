@@ -24,6 +24,7 @@ Never commit your real `.env` file or share API keys and bot tokens.
 - `/ai` chat command.
 - Short-term conversation context shared within each server channel; direct messages remain private per user. This in-memory context resets when the bot restarts.
 - Groq → OpenRouter → Cloudflare provider fallback.
+- Optional live web search through Tavily for requests mentioning web search, lookups, or current information. Search results are summarized with source links.
 - Per-server reply formatting: automatic, normal messages, or embeds.
 - Smart Autopilot with Quiet, Balanced, and Active participation modes.
 - Conversational channel and category creation, renaming, and deletion.
@@ -42,3 +43,7 @@ Autopilot must be enabled in a text channel by a member with Manage Server permi
 ## Safety
 
 Wolfie Max checks the requesting member's Discord permissions and the bot's permissions before management actions. Role and member hierarchy restrictions are enforced by the application and Discord. Review the bot's role position and permissions in each server before enabling management features.
+
+## Web search
+
+Set `TAVILY_API_KEY` in the hosting environment to enable web search. Wolfie searches when a user explicitly asks it to look something up or asks for time-sensitive information. It uses a small set of search-result snippets, treats page content as untrusted input, and includes source links in its answer. Without the key, Wolfie must say that live search is unavailable rather than pretending it searched.
