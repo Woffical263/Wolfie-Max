@@ -1046,20 +1046,21 @@ client.on(Events.InteractionCreate, async interaction => {
   if (!interaction.isChatInputCommand()) return;
 
   if (interaction.commandName === "voice") {
-    if (!interaction.guild) return interaction.reply({ content: "Voice chat is available in servers only.", flags: MessageFlags.Ephemeral });
+    if (!interaction.guild) return interaction.editReply({ content: "Voice chat is available in servers only.", flags: MessageFlags.Ephemeral });
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const action = interaction.options.getSubcommand();
     const member = await interaction.guild.members.fetch(interaction.user.id).catch(() => null);
     const session = voiceChat.getSession(interaction.guildId);
 
     if (action === "join") {
-      if (getSettings(interaction.guildId).serverContextEnabled === false) return interaction.reply({ content: "Server shared AI context is disabled. A server manager must enable it before voice AI can run.", flags: MessageFlags.Ephemeral });
+      if (getSettings(interaction.guildId).serverContextEnabled === false) return interaction.editReply({ content: "Server shared AI context is disabled. A server manager must enable it before voice AI can run.", flags: MessageFlags.Ephemeral });
       const voiceChannel = member?.voice?.channel;
-      if (!voiceChannel) return interaction.reply({ content: "Join a voice channel first, then run /voice join.", flags: MessageFlags.Ephemeral });
-      if (session) return interaction.reply({ content: "Wolfie is already connected to <#" + session.voiceChannel.id + ">.", flags: MessageFlags.Ephemeral });
+      if (!voiceChannel) return interaction.editReply({ content: "Join a voice channel first, then run /voice join.", flags: MessageFlags.Ephemeral });
+      if (session) return interaction.editReply({ content: "Wolfie is already connected to <#" + session.voiceChannel.id + ">.", flags: MessageFlags.Ephemeral });
       const botMember = interaction.guild.members.me;
       const permissions = voiceChannel.permissionsFor(botMember);
       if (!permissions?.has([PermissionFlagsBits.Connect, PermissionFlagsBits.Speak, PermissionFlagsBits.ViewChannel])) {
-        return interaction.reply({ content: "Wolfie needs View Channel, Connect, and Speak permissions in that voice channel.", flags: MessageFlags.Ephemeral });
+        return interaction.editReply({ content: "Wolfie needs View Channel, Connect, and Speak permissions in that voice channel.", flags: MessageFlags.Ephemeral });
       }
       try {
         await voiceChat.join({ guild: interaction.guild, voiceChannel, textChannel: interaction.channel, client, onTranscript: handleVoiceTranscript, canProcess: () => getSettings(interaction.guildId).serverContextEnabled !== false });
@@ -1072,53 +1073,53 @@ client.on(Events.InteractionCreate, async interaction => {
               .setFooter({ text: "Voice privacy • Consent required • No audio recordings saved" })]
           }).catch(error => console.warn("[Wolfie Voice] Could not post voice notice:", error.message));
         }
-        return interaction.reply({ content: "I'm in **" + voiceChannel.name + "**. Listening is off until each participant explicitly uses /voice consent.", flags: MessageFlags.Ephemeral });
+        return interaction.editReply({ content: "I'm in **" + voiceChannel.name + "**. Listening is off until each participant explicitly uses /voice consent.", flags: MessageFlags.Ephemeral });
       } catch (error) {
-        return interaction.reply({ content: "I couldn't join voice: " + error.message, flags: MessageFlags.Ephemeral });
+        return interaction.editReply({ content: "I couldn't join voice: " + error.message, flags: MessageFlags.Ephemeral });
       }
     }
 
     if (action === "leave") {
-      if (!session) return interaction.reply({ content: "I'm not connected to voice in this server.", flags: MessageFlags.Ephemeral });
+      if (!session) return interaction.editReply({ content: "I'm not connected to voice in this server.", flags: MessageFlags.Ephemeral });
       voiceChat.stop(interaction.guildId);
       if (session.textChannel?.isTextBased() && session.textChannel.send) {
         await session.textChannel.send("🐺 Wolfie has left the voice channel. Voice processing has stopped.").catch(() => {});
       }
-      return interaction.reply({ content: "Disconnected from voice. All voice consent for this session has been cleared.", flags: MessageFlags.Ephemeral });
+      return interaction.editReply({ content: "Disconnected from voice. All voice consent for this session has been cleared.", flags: MessageFlags.Ephemeral });
     }
 
     if (action === "status") {
-      if (!session) return interaction.reply({ content: "Voice chat is currently off in this server.", flags: MessageFlags.Ephemeral });
+      if (!session) return interaction.editReply({ content: "Voice chat is currently off in this server.", flags: MessageFlags.Ephemeral });
       const botMember = await interaction.guild.members.fetchMe().catch(() => null);
       const actualChannelId = botMember?.voice?.channelId || null;
       const connectionState = session.connection.state.status;
       const channelCheck = actualChannelId === session.voiceChannel.id
         ? "Confirmed in <#" + actualChannelId + ">"
         : "Not confirmed in Discord voice state";
-      return interaction.reply({
+      return interaction.editReply({
         content: "🎙️ **Voice diagnostics**\\nConnection: " + connectionState + "\\nDiscord channel: " + channelCheck + "\\nReceiver: " + (connectionState === "ready" ? "Initialized" : "Unavailable") + "\\nMembers who opted in: " + session.consented.size + "\\nAudio recording: Off",
         flags: MessageFlags.Ephemeral
       });
     }
 
-    if (!session) return interaction.reply({ content: "Wolfie is not connected to voice. Use /voice join first.", flags: MessageFlags.Ephemeral });
+    if (!session) return interaction.editReply({ content: "Wolfie is not connected to voice. Use /voice join first.", flags: MessageFlags.Ephemeral });
     if (member?.voice?.channelId !== session.voiceChannel.id) {
-      return interaction.reply({ content: "Join the same voice channel as Wolfie before changing your voice consent.", flags: MessageFlags.Ephemeral });
+      return interaction.editReply({ content: "Join the same voice channel as Wolfie before changing your voice consent.", flags: MessageFlags.Ephemeral });
     }
 
     if (action === "consent") {
-      if (getSettings(interaction.guildId).serverContextEnabled === false) return interaction.reply({ content: "Server shared AI context is disabled. Ask a server manager to enable it before opting in to voice chat.", flags: MessageFlags.Ephemeral });
+      if (getSettings(interaction.guildId).serverContextEnabled === false) return interaction.editReply({ content: "Server shared AI context is disabled. Ask a server manager to enable it before opting in to voice chat.", flags: MessageFlags.Ephemeral });
       try {
         voiceChat.setConsent(interaction.guildId, interaction.user.id, true);
-        return interaction.reply({ content: "You've opted in. Wolfie can now process your speech while you're in this voice channel. Use /voice revoke at any time to stop.", flags: MessageFlags.Ephemeral });
+        return interaction.editReply({ content: "You've opted in. Wolfie can now process your speech while you're in this voice channel. Use /voice revoke at any time to stop.", flags: MessageFlags.Ephemeral });
       } catch (error) {
-        return interaction.reply({ content: error.message, flags: MessageFlags.Ephemeral });
+        return interaction.editReply({ content: error.message, flags: MessageFlags.Ephemeral });
       }
     }
 
     if (action === "revoke") {
       voiceChat.setConsent(interaction.guildId, interaction.user.id, false);
-      return interaction.reply({ content: "Your voice consent has been revoked. Wolfie will stop processing your speech.", flags: MessageFlags.Ephemeral });
+      return interaction.editReply({ content: "Your voice consent has been revoked. Wolfie will stop processing your speech.", flags: MessageFlags.Ephemeral });
     }
   }
 
