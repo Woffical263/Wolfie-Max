@@ -414,15 +414,35 @@ async function processUserRequest(target, guild, userId, prompt, member, current
         if (!targetMember || !role) return { text: "The member or role no longer exists." };
         if (targetMember.id === guild.ownerId || targetMember.id === bot.id) return { text: "I cannot change roles for the server owner or Wolfie Max." };
         if (role.id === guild.id || role.managed || role.position >= bot.roles.highest.position || role.position >= member.roles.highest.position || role.position >= targetMember.roles.highest.position) return { text: "I cannot manage that role because of role hierarchy or integration restrictions." };
-        if (pending.operation === "assign") {
-          if (targetMember.roles.cache.has(role.id)) return { text: "That member already has the **" + role.name + "** role." };
-          await targetMember.roles.add(role, "Confirmed through Wolfie Max by " + userId);
-        } else {
-          if (!targetMember.roles.cache.has(role.id)) return { text: "That member does not have the **" + role.name + "** role." };
-          await targetMember.roles.remove(role, "Confirmed through Wolfie Max by " + userId);
+        try {
+          if (pending.operation === "assign") {
+            if (targetMember.roles.cache.has(role.id)) return { text: "That member already has the **" + role.name + "** role." };
+            await targetMember.roles.add(role, "Confirmed through Wolfie Max by " + userId);
+          } else {
+            if (!targetMember.roles.cache.has(role.id)) return { text: "That member does not have the **" + role.name + "** role." };
+            await targetMember.roles.remove(role, "Confirmed through Wolfie Max by " + userId);
+          }
+
+          // Confirm the change against a fresh Discord member record before reporting success.
+          const verifiedMember = await guild.members.fetch({ user: targetMember.id, force: true });
+          const hasRole = verifiedMember.roles.cache.has(role.id);
+          const changeVerified = pending.operation === "assign" ? hasRole : !hasRole;
+          if (!changeVerified) {
+            console.error("[Wolfie Max] Role change could not be verified:", {
+              guildId: guild.id, memberId: targetMember.id, roleId: role.id, operation: pending.operation
+            });
+            return { text: "Discord did not confirm that the **" + role.name + "** role was " + (pending.operation === "assign" ? "added to " : "removed from ") + targetMember.user.tag + ". I won't report this as successful. Please check the member's roles in Discord." };
+          }
+
+          await logModerationAction(guild, "**Role " + pending.operation + "**\\nMember: <@" + targetMember.id + ">\\nRole: **" + role.name + "**\\nRequested by: <@" + userId + ">");
+          return { text: "Verified — **" + role.name + "** was " + (pending.operation === "assign" ? "added to " : "removed from ") + targetMember.user.tag + "." };
+        } catch (error) {
+          console.error("[Wolfie Max] Discord role change failed:", {
+            guildId: guild.id, memberId: targetMember.id, roleId: role.id,
+            operation: pending.operation, code: error.code, status: error.status, message: error.message
+          });
+          return { text: "Discord could not " + (pending.operation === "assign" ? "add the role" : "remove the role") + ". Error " + (error.code || error.status || "unknown") + ": " + error.message + ". Check Wolfie's **Manage Roles** permission and make sure its highest role is above the role being changed." };
         }
-        await logModerationAction(guild, "**Role " + pending.operation + "**\\nMember: <@" + targetMember.id + ">\\nRole: **" + role.name + "**\\nRequested by: <@" + userId + ">");
-        return { text: "Done — " + (pending.operation === "assign" ? "assigned **" : "removed **") + role.name + "** " + (pending.operation === "assign" ? "to " : "from ") + targetMember.user.tag + "." };
       }
       if (pending.kind === "channel_permission") {
         const channel = await guild.channels.fetch(pending.channelId).catch(() => null);
