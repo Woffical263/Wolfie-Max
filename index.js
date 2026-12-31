@@ -1061,7 +1061,7 @@ client.on(Events.InteractionCreate, async interaction => {
         return interaction.reply({ content: "Wolfie needs View Channel, Connect, and Speak permissions in that voice channel.", flags: MessageFlags.Ephemeral });
       }
       try {
-        await voiceChat.join({ guild: interaction.guild, voiceChannel, textChannel: interaction.channel, client, onTranscript: handleVoiceTranscript });
+        await voiceChat.join({ guild: interaction.guild, voiceChannel, textChannel: interaction.channel, client, onTranscript: handleVoiceTranscript, canProcess: () => getSettings(interaction.guildId).serverContextEnabled !== false });
         if (interaction.channel?.isTextBased() && interaction.channel.send) {
           await interaction.channel.send({
             embeds: [new EmbedBuilder()
