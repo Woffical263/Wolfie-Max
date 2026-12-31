@@ -543,7 +543,7 @@ async function processUserRequest(target, guild, userId, prompt, member, current
     if (needsChannels && !planBot.permissions.has(PermissionFlagsBits.ManageChannels)) return { text: "I need **Manage Channels** permission for this plan." };
     if (needsRoles && !planBot.permissions.has(PermissionFlagsBits.ManageRoles)) return { text: "I need **Manage Roles** permission for this plan." };
     const labels = { create_text_channel: "Create text channel", create_voice_channel: "Create voice channel", create_category: "Create category", rename_channel: "Rename channel", move_channel: "Move channel", create_role: "Create role", rename_role: "Rename role" };
-    const preview = steps.map((step, i) => (i + 1) + ". " + labels[step.action] + (step.name ? " **" + String(step.name).slice(0, 100) + "**" : "") + (step.target ? " — " + String(step.target).slice(0, 100) : "") + (step.parent ? " → " + String(step.parent).slice(0, 100) : ""));
+    const preview = steps.map((step, i) => (i + 1) + ". " + labels[step.action] + (step.name ? " **" + String(step.name).slice(0, 100) + "**" : "") + (step.target ? " — " + String(step.target).slice(0, 100) : "") + (step.parent ? " → " + String(step.parent).slice(0, 100) : "") + (step.permission ? " · " + String(step.permission) + " = " + String(step.value) : ""));
     pendingActions.set(key, { kind: "multi_step", steps, expiresAt: Date.now() + 60000 });
     return { text: "Here's the plan I propose:\n" + preview.join("\n") + "\n\nI'll run these in order, checking permissions at each step and stopping if anything fails. Reply **yes** within 60 seconds to approve the whole plan, or **no** to cancel. Nothing has changed yet." };
   }
