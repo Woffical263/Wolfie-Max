@@ -76,12 +76,27 @@ async function createSpeech(text) {
 }
 
 async function speak(session, text) {
-  if (!text || session.closed || session.player.state.status !== AudioPlayerStatus.Idle) return false;
-  const audio = await createSpeech(text);
-  if (session.closed || session.player.state.status !== AudioPlayerStatus.Idle) return false;
-  const resource = createAudioResource(Readable.from([audio]), { inputType: StreamType.Arbitrary });
-  session.player.play(resource);
-  return true;
+  if (!text || session.closed) return false;
+  session.speechQueue = session.speechQueue.then(async () => {
+    if (session.closed) return;
+    const audio = await createSpeech(text);
+    if (session.closed) return;
+    const resource = createAudioResource(Readable.from([audio]), { inputType: StreamType.Arbitrary });
+    await new Promise(resolve => {
+      const timer = setTimeout(resolve, 60000);
+      session.player.once(AudioPlayerStatus.Idle, () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      session.player.once("error", () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      session.player.play(resource);
+    });
+  }).catch(error => console.warn("[Wolfie Voice] Speech playback failed:", error.message));
+  await session.speechQueue;
+  return !session.closed;
 }
 
 function attachReceiver(session) {
@@ -165,6 +180,7 @@ async function join({ guild, voiceChannel, textChannel, client, onTranscript, ca
     consented: new Set(),
     activeStreams: new Map(),
     processing: new Set(),
+    speechQueue: Promise.resolve(),
     closed: false
   };
   sessions.set(guild.id, session);
