@@ -52,6 +52,10 @@ Never commit your real `.env` file or share API keys and bot tokens.
 
 Autopilot must be enabled in a text channel by a member with Manage Server permission. Unsolicited Autopilot participation is limited to that channel and is conversation-only; it cannot execute server-management actions. Direct mentions, replies to Wolfie Max, and pending confirmations work in every server text channel and bypass Autopilot cooldowns.
 
+## Interactive settings dashboard
+
+Use `/settings` to open the interactive, private settings dashboard. It includes AI & Personality, Privacy, Safety, Autopilot, Moderation, Memory, and System Status pages. Buttons save supported changes immediately. Server-wide settings require Manage Server; action-confirmation controls remain restricted to the Discord server owner; each member can manage their own privacy opt-out. Use `/personality`, `/autopilot`, `/modlog`, and `/memory` for settings that need text or channel input.
+
 ## Server customization and memory
 
 Use `/personality instructions:<text>` to give Wolfie a server-specific tone or character. Use `instructions:reset` to clear those custom instructions and return to the selected preset. Custom instructions cannot override safety, privacy, accuracy, or Discord permission checks.
