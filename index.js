@@ -498,7 +498,7 @@ async function processUserRequest(target, guild, userId, prompt, member, current
         if (role.comparePositionTo(bot.roles.highest) >= 0 || reference.comparePositionTo(bot.roles.highest) >= 0) return { text: "Both roles must be below Wolfie Max's highest role." };
         if (userId !== guild.ownerId && (role.comparePositionTo(member.roles.highest) >= 0 || reference.comparePositionTo(member.roles.highest) >= 0)) return { text: "Both roles must be below your highest role." };
         try {
-          await role.setPosition(reference.position + (pending.direction === "above" ? 1 : 0), { reason: "Confirmed through Wolfie Max by " + userId });
+          await role.setPosition(reference.position + (pending.direction === "above" ? 1 : -1), { reason: "Confirmed through Wolfie Max by " + userId });
           const verified = await guild.roles.fetch(role.id, { force: true });
           const placed = pending.direction === "above" ? verified.comparePositionTo(reference) > 0 : verified.comparePositionTo(reference) < 0;
           return placed ? { text: "Verified — moved **" + role.name + "** " + pending.direction + " **" + reference.name + "**." } : { text: "Discord accepted the role reorder, but the final order could not be verified. Check Server Settings → Roles." };
@@ -746,7 +746,7 @@ async function processUserRequest(target, guild, userId, prompt, member, current
       return { text: "Confirm: move **" + role.name + "** " + direction + " **" + reference.name + "**? Reply **yes** within 60 seconds. Nothing has changed yet." };
     }
     try {
-      await role.setPosition(reference.position + (direction === "above" ? 1 : 0), { reason: "Approved multi-step task by " + userId });
+      await role.setPosition(reference.position + (direction === "above" ? 1 : -1), { reason: "Approved multi-step task by " + userId });
       const verified = await guild.roles.fetch(role.id, { force: true });
       const placed = direction === "above" ? verified.comparePositionTo(reference) > 0 : verified.comparePositionTo(reference) < 0;
       return placed ? { text: "Moved **" + role.name + "** " + direction + " **" + reference.name + "**.", ok: true } : { text: "Discord did not confirm the requested role order." };
