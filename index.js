@@ -1,6 +1,10 @@
 console.log("[Wolfie Max] Booting index.js...");
 require("dotenv").config();
 
+// Opt-in Silly Development application monitoring (key is read from the environment).
+const { monitoring } = require("sillydev/monitoring");
+monitoring.init({ service: "wolfie-max" });
+
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -249,6 +253,10 @@ const commands = [
 const client = new Client({
   intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent, GatewayIntentBits.GuildVoiceStates]
 });
+
+// Measure Discord slash/context-menu command execution and gateway health.
+const { monitorClient } = require("sillydev/monitoring/discord");
+monitorClient(client);
 
 loadSettings();
 loadPrivacy();
