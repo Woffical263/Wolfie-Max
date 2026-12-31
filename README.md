@@ -10,7 +10,7 @@ A Discord AI assistant with provider fallback and server-management tools.
 
 ## Setup
 
-1. Install Node.js 20 or newer.
+1. Install Node.js 24.17 or newer (required by the current Discord voice library).
 2. Run `npm install`.
 3. Copy `.env.example` to `.env` and fill in your private credentials.
 4. Invite the Discord application with the `bot` and `applications.commands` scopes, granting only the permissions the bot needs.
@@ -37,7 +37,7 @@ Never commit your real `.env` file or share API keys and bot tokens.
 - Wolfie can use available custom server emojis naturally in responses.
 - Occasional context-aware GIF replies through KLIPY, using its high content-safety filter, direct media URLs, and required attribution. Configure `KLIPY_API_KEY` in the hosting environment to enable it; the feature stays off when the key is missing.
 - Smart Autopilot with Quiet, Balanced, Active, and Adaptive participation modes.
-- Live Discord voice chat through `/voice join`, `/voice consent`, `/voice revoke`, `/voice status`, and `/voice leave`. Audio is processed only for members who explicitly opt in, sent to Groq for speech transcription and speech generation, and not saved as recordings or transcripts. Voice consent resets when the bot disconnects or restarts.
+- Live Discord voice chat through `/voice join`, `/voice consent`, `/voice revoke`, `/voice status`, and `/voice leave`. Audio is processed only for members who explicitly opt in, sent to Groq for speech transcription and speech generation, and not saved as recordings or transcripts. Voice consent resets when the bot disconnects or restarts. Each voice turn is limited to 12 seconds, and `/voice revoke` cancels an in-progress transcription where possible. Server-wide shared-context privacy must be enabled for voice AI processing.
 - Balanced, Active, and Adaptive Autopilot can add occasional context-matched emoji reactions in the selected channel; Quiet mode does not. Reactions use per-user and per-channel cooldowns, check the bot's Add Reactions permission, and respect individual privacy opt-outs.
 - Direct mentions, replies to Wolfie Max, and pending confirmations work in every server text channel, even when Autopilot is disabled.
 - Conversational channel and category creation, renaming, and deletion.
