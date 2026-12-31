@@ -86,12 +86,15 @@ async function speak(session, text, userId) {
       const timer = setTimeout(resolve, 60000);
       session.player.once(AudioPlayerStatus.Idle, () => {
         clearTimeout(timer);
+        if (session.speakingUserId === userId) session.speakingUserId = null;
         resolve();
       });
       session.player.once("error", () => {
         clearTimeout(timer);
+        if (session.speakingUserId === userId) session.speakingUserId = null;
         resolve();
       });
+      session.speakingUserId = userId;
       session.player.play(resource);
     });
   }).catch(error => console.warn("[Wolfie Voice] Speech playback failed:", error.message));
@@ -102,6 +105,8 @@ async function speak(session, text, userId) {
 function attachReceiver(session) {
   session.connection.receiver.speaking.on("start", userId => {
     if (session.closed || !session.consented.has(userId) || userId === session.client.user.id || !session.canProcess(userId)) return;
+    const captureVersion = session.consentVersions.get(userId) || 0;
+    const pauseVersion = session.pauseVersion;
     if (session.activeStreams.has(userId) || session.processing.has(userId)) return;
 
     const opusStream = session.connection.receiver.subscribe(userId, {
@@ -124,7 +129,7 @@ function attachReceiver(session) {
       clearTimeout(timeout);
       session.activeStreams.delete(userId);
       const pcm = Buffer.concat(chunks);
-      if (session.closed || !session.consented.has(userId) || !session.canProcess(userId) || pcm.length < MIN_AUDIO_BYTES) return;
+      if (session.closed || !session.consented.has(userId) || !session.canProcess(userId) || captureVersion !== (session.consentVersions.get(userId) || 0) || pauseVersion !== session.pauseVersion || pcm.length < MIN_AUDIO_BYTES) return;
 
       session.processing.add(userId);
       try {
@@ -185,6 +190,9 @@ async function join({ guild, voiceChannel, textChannel, client, onTranscript, ca
     onTranscript,
     canProcess,
     consented: new Set(),
+    consentVersions: new Map(),
+    pauseVersion: 0,
+    speakingUserId: null,
     activeStreams: new Map(),
     processing: new Set(),
     transcriptionControllers: new Map(),
@@ -214,6 +222,7 @@ function stop(guildId) {
   for (const stream of session.activeStreams.values()) stream.destroy();
   session.activeStreams.clear();
   session.consented.clear();
+  session.consentVersions.clear();
   for (const controller of session.transcriptionControllers.values()) controller.abort();
   session.transcriptionControllers.clear();
   session.player.stop(true);
@@ -230,6 +239,8 @@ function setConsent(guildId, userId, enabled) {
     return;
   }
   session.consented.delete(userId);
+  session.consentVersions.set(userId, (session.consentVersions.get(userId) || 0) + 1);
+  if (session.speakingUserId === userId) { session.player.stop(true); session.speakingUserId = null; }
   const controller = session.transcriptionControllers.get(userId);
   if (controller) controller.abort();
   const stream = session.activeStreams.get(userId);
@@ -240,6 +251,7 @@ function setConsent(guildId, userId, enabled) {
 function pause(guildId) {
   const session = sessions.get(guildId);
   if (!session) return;
+  session.pauseVersion += 1;
   for (const stream of session.activeStreams.values()) stream.destroy();
   session.activeStreams.clear();
   for (const controller of session.transcriptionControllers.values()) controller.abort();
