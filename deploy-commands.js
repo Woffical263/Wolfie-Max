@@ -23,7 +23,6 @@ const commands = [
   new SlashCommandBuilder()
     .setName("serverprivacy")
     .setDescription("Enable or disable shared AI conversation context")
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addBooleanOption(option => option.setName("enabled").setDescription("Whether shared conversation context is enabled").setRequired(true)),
   new SlashCommandBuilder()
     .setName("safety")
@@ -32,12 +31,10 @@ const commands = [
   new SlashCommandBuilder()
     .setName("personality")
     .setDescription("Set a custom personality for Wolfie Max in this server")
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addStringOption(option => option.setName("instructions").setDescription("Describe Wolfie's personality, tone, and style (or enter reset)").setRequired(true).setMaxLength(1000)),
   new SlashCommandBuilder()
     .setName("memory")
     .setDescription("Manage persistent facts Wolfie can remember about this server")
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addStringOption(option => option.setName("action").setDescription("What to do with server memory").setRequired(true)
       .addChoices(
         { name: "Remember a fact", value: "remember" },
@@ -49,7 +46,6 @@ const commands = [
   new SlashCommandBuilder()
     .setName("modlog")
     .setDescription("Configure Wolfie Max's moderation action log")
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addBooleanOption(option => option.setName("enabled").setDescription("Enable or disable moderation logs").setRequired(true))
     .addChannelOption(option => option.setName("channel").setDescription("Text channel for moderation logs").setRequired(false).addChannelTypes(ChannelType.GuildText)),
   new SlashCommandBuilder()
@@ -74,9 +70,13 @@ const commands = [
     .setName("status")
     .setDescription("Show Wolfie Max service configuration and runtime status"),
   new SlashCommandBuilder()
+    .setName("bypass")
+    .setDescription("Manage the server Manage Server permission bypass list")
+    .addStringOption(option => option.setName("action").setDescription("Add, remove, or list bypasses").setRequired(true).addChoices({ name: "Add member", value: "add" }, { name: "Remove member", value: "remove" }, { name: "List members", value: "list" }))
+    .addUserOption(option => option.setName("member").setDescription("Member to add or remove").setRequired(false)),
+  new SlashCommandBuilder()
     .setName("autopilot")
     .setDescription("Enable or disable Smart Autopilot in a channel")
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addChannelOption(option => option.setName("channel").setDescription("The text channel for Autopilot").setRequired(true).addChannelTypes(ChannelType.GuildText))
     .addBooleanOption(option => option.setName("enabled").setDescription("Turn Autopilot on or off").setRequired(true))
     .addStringOption(option => option.setName("activity").setDescription("How actively Wolfie should join conversations").setRequired(false)
