@@ -1,0 +1,222 @@
+const {
+  joinVoiceChannel,
+  createAudioPlayer,
+  createAudioResource,
+  AudioPlayerStatus,
+  VoiceConnectionStatus,
+  EndBehaviorType,
+  StreamType,
+  entersState
+} = require("@discordjs/voice");
+const prism = require("prism-media");
+const { Readable } = require("node:stream");
+
+const sessions = new Map();
+const MAX_UTTERANCE_MS = 12000;
+const MIN_AUDIO_BYTES = 12000;
+
+function makeWav(pcm, sampleRate = 48000, channels = 2, bitDepth = 16) {
+  const header = Buffer.alloc(44);
+  const byteRate = sampleRate * channels * bitDepth / 8;
+  const blockAlign = channels * bitDepth / 8;
+  header.write("RIFF", 0);
+  header.writeUInt32LE(36 + pcm.length, 4);
+  header.write("WAVE", 8);
+  header.write("fmt ", 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitDepth, 34);
+  header.write("data", 36);
+  header.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([header, pcm]);
+}
+
+async function transcribeAudio(wavBuffer) {
+  if (!process.env.GROQ_API_KEY) throw new Error("GROQ_API_KEY is not configured.");
+  const form = new FormData();
+  form.append("file", new Blob([wavBuffer], { type: "audio/wav" }), "voice.wav");
+  form.append("model", process.env.GROQ_STT_MODEL || "whisper-large-v3-turbo");
+  form.append("response_format", "json");
+  form.append("language", "en");
+
+  const response = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + process.env.GROQ_API_KEY },
+    body: form,
+    signal: AbortSignal.timeout(25000)
+  });
+  if (!response.ok) throw new Error("Groq transcription returned HTTP " + response.status);
+  const data = await response.json();
+  return String(data.text || "").trim();
+}
+
+async function createSpeech(text) {
+  if (!process.env.GROQ_API_KEY) throw new Error("GROQ_API_KEY is not configured.");
+  const response = await fetch("https://api.groq.com/openai/v1/audio/speech", {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + process.env.GROQ_API_KEY,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      model: process.env.GROQ_TTS_MODEL || "playai-tts",
+      voice: process.env.GROQ_TTS_VOICE || "Fritz-PlayAI",
+      input: String(text).slice(0, 700),
+      response_format: "wav",
+      sample_rate: 48000
+    }),
+    signal: AbortSignal.timeout(30000)
+  });
+  if (!response.ok) throw new Error("Groq speech generation returned HTTP " + response.status);
+  return Buffer.from(await response.arrayBuffer());
+}
+
+async function speak(session, text) {
+  if (!text || session.closed || session.player.state.status !== AudioPlayerStatus.Idle) return false;
+  const audio = await createSpeech(text);
+  if (session.closed || session.player.state.status !== AudioPlayerStatus.Idle) return false;
+  const resource = createAudioResource(Readable.from([audio]), { inputType: StreamType.Arbitrary });
+  session.player.play(resource);
+  return true;
+}
+
+function attachReceiver(session) {
+  session.connection.receiver.speaking.on("start", userId => {
+    if (session.closed || !session.consented.has(userId) || userId === session.client.user.id) return;
+    if (session.activeStreams.has(userId) || session.processing.has(userId)) return;
+
+    const opusStream = session.connection.receiver.subscribe(userId, {
+      end: { behavior: EndBehaviorType.AfterSilence, duration: 850 }
+    });
+    const decoder = new prism.opus.Decoder({ rate: 48000, channels: 2, frameSize: 960 });
+    const chunks = [];
+    session.activeStreams.set(userId, opusStream);
+
+    const timeout = setTimeout(() => opusStream.destroy(), MAX_UTTERANCE_MS);
+    opusStream.on("error", () => {});
+    decoder.on("data", chunk => {
+      if (Buffer.concat(chunks).length < 2 * 1024 * 1024) chunks.push(chunk);
+    });
+    decoder.on("error", error => {
+      console.warn("[Wolfie Voice] Audio decode failed:", error.message);
+    });
+    decoder.on("end", async () => {
+      clearTimeout(timeout);
+      session.activeStreams.delete(userId);
+      const pcm = Buffer.concat(chunks);
+      if (session.closed || !session.consented.has(userId) || pcm.length < MIN_AUDIO_BYTES) return;
+
+      session.processing.add(userId);
+      try {
+        const wav = makeWav(pcm);
+        const transcript = await transcribeAudio(wav);
+        if (!transcript || session.closed || !session.consented.has(userId)) return;
+        const member = await session.guild.members.fetch(userId).catch(() => null);
+        const displayName = member?.displayName || "A voice participant";
+        const answer = await session.onTranscript({
+          guild: session.guild,
+          userId,
+          displayName,
+          transcript,
+          voiceChannel: session.voiceChannel
+        });
+        if (answer && session.consented.has(userId) && !session.closed) {
+          await speak(session, answer);
+        }
+      } catch (error) {
+        console.warn("[Wolfie Voice] Voice turn failed:", error.message);
+      } finally {
+        session.processing.delete(userId);
+      }
+    });
+
+    opusStream.pipe(decoder);
+  });
+}
+
+async function join({ guild, voiceChannel, textChannel, client, onTranscript }) {
+  if (sessions.has(guild.id)) throw new Error("Wolfie is already connected to a voice channel in this server.");
+  if (!process.env.GROQ_API_KEY) throw new Error("Voice chat needs GROQ_API_KEY for speech recognition and speech output.");
+
+  const connection = joinVoiceChannel({
+    channelId: voiceChannel.id,
+    guildId: guild.id,
+    adapterCreator: guild.voiceAdapterCreator,
+    selfDeaf: false,
+    selfMute: false
+  });
+  const player = createAudioPlayer();
+  connection.subscribe(player);
+
+  const session = {
+    guild,
+    voiceChannel,
+    textChannel,
+    client,
+    connection,
+    player,
+    onTranscript,
+    consented: new Set(),
+    activeStreams: new Map(),
+    processing: new Set(),
+    closed: false
+  };
+  sessions.set(guild.id, session);
+  connection.on("error", error => console.warn("[Wolfie Voice] Connection error:", error.message));
+  connection.on(VoiceConnectionStatus.Disconnected, () => {
+    if (!session.closed) stop(guild.id);
+  });
+  attachReceiver(session);
+
+  try {
+    await entersState(connection, VoiceConnectionStatus.Ready, 20000);
+  } catch (error) {
+    stop(guild.id);
+    throw new Error("Wolfie could not connect to the voice channel. Check the bot's Connect and Speak permissions.");
+  }
+  return session;
+}
+
+function stop(guildId) {
+  const session = sessions.get(guildId);
+  if (!session) return false;
+  session.closed = true;
+  for (const stream of session.activeStreams.values()) stream.destroy();
+  session.activeStreams.clear();
+  session.consented.clear();
+  session.player.stop(true);
+  session.connection.destroy();
+  sessions.delete(guildId);
+  return true;
+}
+
+function setConsent(guildId, userId, enabled) {
+  const session = sessions.get(guildId);
+  if (!session || session.closed) throw new Error("Wolfie is not connected to voice in this server.");
+  if (enabled) {
+    session.consented.add(userId);
+    return;
+  }
+  session.consented.delete(userId);
+  const stream = session.activeStreams.get(userId);
+  if (stream) stream.destroy();
+  session.activeStreams.delete(userId);
+}
+
+function getSession(guildId) {
+  return sessions.get(guildId) || null;
+}
+
+function handleVoiceStateUpdate(oldState, newState) {
+  const session = sessions.get(oldState.guild.id);
+  if (!session || oldState.id === session.client.user.id) return;
+  if (oldState.channelId === session.voiceChannel.id && newState.channelId !== session.voiceChannel.id) {
+    setConsent(oldState.guild.id, oldState.id, false);
+  }
+}
+
+module.exports = { join, stop, setConsent, getSession, handleVoiceStateUpdate };
