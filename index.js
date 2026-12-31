@@ -1046,8 +1046,8 @@ client.on(Events.InteractionCreate, async interaction => {
   if (!interaction.isChatInputCommand()) return;
 
   if (interaction.commandName === "voice") {
-    if (!interaction.guild) return interaction.editReply({ content: "Voice chat is available in servers only.", flags: MessageFlags.Ephemeral });
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    if (!interaction.guild) return interaction.editReply({ content: "Voice chat is available in servers only." });
     const action = interaction.options.getSubcommand();
     const member = await interaction.guild.members.fetch(interaction.user.id).catch(() => null);
     const session = voiceChat.getSession(interaction.guildId);
@@ -1097,7 +1097,7 @@ client.on(Events.InteractionCreate, async interaction => {
         ? "Confirmed in <#" + actualChannelId + ">"
         : "Not confirmed in Discord voice state";
       return interaction.editReply({
-        content: "🎙️ **Voice diagnostics**\\nConnection: " + connectionState + "\\nDiscord channel: " + channelCheck + "\\nReceiver: " + (connectionState === "ready" ? "Initialized" : "Unavailable") + "\\nMembers who opted in: " + session.consented.size + "\\nAudio recording: Off",
+        content: "🎙️ **Voice diagnostics**\nConnection: " + connectionState + "\nDiscord channel: " + channelCheck + "\nReceiver: " + (connectionState === "ready" ? "Initialized" : "Unavailable") + "\nMembers who opted in: " + session.consented.size + "\nAudio recording: Off",
         flags: MessageFlags.Ephemeral
       });
     }
