@@ -10,6 +10,8 @@ const {
 } = require("@discordjs/voice");
 const prism = require("prism-media");
 const { Readable } = require("node:stream");
+const { spawn } = require("node:child_process");
+const ffmpegPath = require("ffmpeg-static");
 
 const sessions = new Map();
 const MAX_UTTERANCE_MS = 12000;
@@ -54,6 +56,37 @@ async function transcribeAudio(wavBuffer, signal) {
   return String(data.text || "").trim();
 }
 
+async function slowAudio(wavBuffer) {
+  const configured = Number(process.env.GROQ_TTS_SPEED || 0.65);
+  const speed = Number.isFinite(configured) ? Math.min(1, Math.max(0.5, configured)) : 0.65;
+  if (speed >= 0.999) return wavBuffer;
+  if (!ffmpegPath) throw new Error("FFmpeg is unavailable; install the ffmpeg-static package.");
+
+  return new Promise((resolve, reject) => {
+    const ffmpeg = spawn(ffmpegPath, [
+      "-hide_banner",
+      "-loglevel", "error",
+      "-i", "pipe:0",
+      "-filter:a", "atempo=" + speed,
+      "-c:a", "pcm_s16le",
+      "-f", "wav",
+      "pipe:1"
+    ], { stdio: ["pipe", "pipe", "pipe"] });
+
+    const output = [];
+    const errors = [];
+    ffmpeg.stdout.on("data", chunk => output.push(chunk));
+    ffmpeg.stderr.on("data", chunk => errors.push(chunk));
+    ffmpeg.once("error", reject);
+    ffmpeg.once("close", code => {
+      if (code === 0) resolve(Buffer.concat(output));
+      else reject(new Error("FFmpeg audio slowdown failed: " + Buffer.concat(errors).toString("utf8").slice(0, 400)));
+    });
+    ffmpeg.stdin.on("error", () => {});
+    ffmpeg.stdin.end(wavBuffer);
+  });
+}
+
 async function createSpeech(text) {
   if (!process.env.GROQ_API_KEY) throw new Error("GROQ_API_KEY is not configured.");
   const response = await fetch("https://api.groq.com/openai/v1/audio/speech", {
@@ -68,10 +101,6 @@ async function createSpeech(text) {
       input: String(text).slice(0, 190),
       response_format: "wav",
       sample_rate: 48000,
-      speed: (() => {
-        const configured = Number(process.env.GROQ_TTS_SPEED || 0.75);
-        return Number.isFinite(configured) ? Math.min(1, Math.max(0.5, configured)) : 0.75;
-      })()
     }),
     signal: AbortSignal.timeout(30000)
   });
@@ -79,7 +108,7 @@ async function createSpeech(text) {
     const detail = (await response.text().catch(() => "")).slice(0, 500);
     throw new Error("Groq speech generation returned HTTP " + response.status + (detail ? ": " + detail : ""));
   }
-  return Buffer.from(await response.arrayBuffer());
+  return slowAudio(Buffer.from(await response.arrayBuffer()));
 }
 
 function splitSpeech(text) {
