@@ -642,7 +642,7 @@ async function maybeSendKlipyGif(target, guildId, userId, prompt, response) {
     }
     const payload = await responseFromKlipy.json();
     const items = Array.isArray(payload?.data?.data) ? payload.data.data : [];
-    const item = items[0];
+    const item = items.length ? items[Math.floor(Math.random() * items.length)] : null;
     const gifUrl = item?.file?.hd?.gif?.url || item?.file?.md?.gif?.url || item?.file?.gif?.url;
     if (payload?.result !== true || !item?.slug || !gifUrl) {
       console.warn("[Wolfie Max] KLIPY returned no usable GIF.");
