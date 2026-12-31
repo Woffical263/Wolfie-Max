@@ -834,7 +834,7 @@ function buildSettingsPanel(guildId, userId, page = "home") {
 client.on(Events.InteractionCreate, async interaction => {
   if (interaction.isButton() && interaction.customId.startsWith("wolfsettings:")) {
     const parts = interaction.customId.split(":");
-    const action = parts[1];
+    const action = parts.slice(1, -1).join(":");
     const ownerId = parts[parts.length - 1];
     if (ownerId !== interaction.user.id) return interaction.reply({content:"This panel belongs to another member. Run `/settings` to open your own.",flags:MessageFlags.Ephemeral});
     if (!interaction.guildId) return interaction.reply({content:"Settings are only available in a server.",flags:MessageFlags.Ephemeral});
