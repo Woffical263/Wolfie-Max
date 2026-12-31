@@ -61,3 +61,6 @@ Set `TAVILY_API_KEY` in the hosting environment to enable web search. Wolfie sea
 Set `KLIPY_API_KEY` in the hosting environment. Wolfie may attach an occasional reaction GIF when a reply naturally fits a humorous, celebratory, surprised, or sympathetic moment. GIFs are limited by an eight-minute per-channel cooldown and a low selection probability.
 
 The integration uses KLIPY's GIF Search API with the high content filter, requests GIF format, displays the returned media URL directly, includes "Powered by KLIPY" attribution, and registers shares with KLIPY. Keep the API key private. Testing keys are rate-limited; request production access through the KLIPY Partner Panel when ready.
+
+
+When a member explicitly asks for a GIF, Wolfie searches KLIPY for one instead of relying on the model to invent an image link. Automatic reaction GIFs remain occasional and cooldown-limited.
