@@ -35,7 +35,7 @@ function makeWav(pcm, sampleRate = 48000, channels = 2, bitDepth = 16) {
   return Buffer.concat([header, pcm]);
 }
 
-async function transcribeAudio(wavBuffer) {
+async function transcribeAudio(wavBuffer, signal) {
   if (!process.env.GROQ_API_KEY) throw new Error("GROQ_API_KEY is not configured.");
   const form = new FormData();
   form.append("file", new Blob([wavBuffer], { type: "audio/wav" }), "voice.wav");
@@ -47,7 +47,7 @@ async function transcribeAudio(wavBuffer) {
     method: "POST",
     headers: { Authorization: "Bearer " + process.env.GROQ_API_KEY },
     body: form,
-    signal: AbortSignal.timeout(25000)
+    signal: signal || AbortSignal.timeout(25000)
   });
   if (!response.ok) throw new Error("Groq transcription returned HTTP " + response.status);
   const data = await response.json();
@@ -129,8 +129,15 @@ function attachReceiver(session) {
       session.processing.add(userId);
       try {
         const wav = makeWav(pcm);
-        const transcript = await transcribeAudio(wav);
-        if (!transcript || session.closed || !session.consented.has(userId)) return;
+        const controller = new AbortController();
+        session.transcriptionControllers.set(userId, controller);
+        let transcript;
+        try {
+          transcript = await transcribeAudio(wav, controller.signal);
+        } finally {
+          session.transcriptionControllers.delete(userId);
+        }
+        if (!transcript || session.closed || !session.consented.has(userId) || !session.canProcess(userId)) return;
         const member = await session.guild.members.fetch(userId).catch(() => null);
         const displayName = member?.displayName || "A voice participant";
         const answer = await session.onTranscript({
@@ -180,6 +187,7 @@ async function join({ guild, voiceChannel, textChannel, client, onTranscript, ca
     consented: new Set(),
     activeStreams: new Map(),
     processing: new Set(),
+    transcriptionControllers: new Map(),
     speechQueue: Promise.resolve(),
     closed: false
   };
@@ -206,6 +214,8 @@ function stop(guildId) {
   for (const stream of session.activeStreams.values()) stream.destroy();
   session.activeStreams.clear();
   session.consented.clear();
+  for (const controller of session.transcriptionControllers.values()) controller.abort();
+  session.transcriptionControllers.clear();
   session.player.stop(true);
   session.connection.destroy();
   sessions.delete(guildId);
@@ -220,6 +230,8 @@ function setConsent(guildId, userId, enabled) {
     return;
   }
   session.consented.delete(userId);
+  const controller = session.transcriptionControllers.get(userId);
+  if (controller) controller.abort();
   const stream = session.activeStreams.get(userId);
   if (stream) stream.destroy();
   session.activeStreams.delete(userId);
