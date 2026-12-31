@@ -17,7 +17,7 @@ A Discord AI assistant with provider fallback and server-management tools.
 5. Run `npm run deploy-commands` once, or start the bot to register the slash commands.
 6. Run `npm start`.
 
-Never commit your real `.env` file or share API keys and bot tokens.
+Never commit your real `.env` file or share API keys and bot tokens. Add `TENOR_API_KEY` to enable optional GIF search; without it, GIFs remain disabled.
 
 ## Features
 
@@ -28,6 +28,9 @@ Never commit your real `.env` file or share API keys and bot tokens.
 - Per-server reply formatting: automatic, normal messages, or embeds.
 - Per-server response style: Bot-like (concise and structured) or Natural (relaxed and conversational); defaults to Natural.
 - Per-server personality presets: Friendly, Professional, Funny, or Strict.
+- Members can use `/privacy opt_out:true` to exclude their messages from shared AI context, or opt back in. Server managers can use `/serverprivacy enabled:false` to disable shared context for the whole server; individual opt-outs are always respected.
+- Wolfie can use available custom server emojis naturally in responses.
+- Occasional relevant GIFs through Tenor when `TENOR_API_KEY` is configured; GIFs are skipped for sensitive or moderation-related topics.
 - Smart Autopilot with Quiet, Balanced, Active, and Adaptive participation modes.
 - Direct mentions, replies to Wolfie Max, and pending confirmations work in every server text channel, even when Autopilot is disabled.
 - Conversational channel and category creation, renaming, and deletion.
