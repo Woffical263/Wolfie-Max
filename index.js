@@ -275,7 +275,7 @@ function parseJsonObject(value) {
 
 async function classifyManagementRequest(guild, prompt) {
   const channelList = guild.channels.cache
-    .filter(channel => [ChannelType.GuildText, ChannelType.GuildVoice, ChannelType.GuildCategory].includes(channel.type))
+    .filter(channel => [ChannelType.GuildText, ChannelType.GuildVoice, ChannelType.GuildStageVoice, ChannelType.GuildCategory].includes(channel.type))
     .map(channel => ({ name: channel.name, type: channel.type === ChannelType.GuildCategory ? "category" : channel.type === ChannelType.GuildVoice ? "voice" : "text" }))
     .slice(0, 100);
 
@@ -622,7 +622,7 @@ async function processUserRequest(target, guild, userId, prompt, member, current
     : PermissionFlagsBits.ManageChannels;
   const bot = await guild.members.fetchMe();
   if (action === "multi_step") {
-    const needsChannels = plan.steps.some(step => ["create_text_channel", "create_voice_channel", "create_category", "rename_channel", "move_channel"].includes(step.action));
+    const needsChannels = plan.steps.some(step => ["create_text_channel", "create_voice_channel", "create_stage_channel", "create_spoiler_channel", "create_category", "rename_channel", "edit_channel", "move_channel"].includes(step.action));
     const needsRoles = plan.steps.some(step => ["create_role", "rename_role"].includes(step.action));
     if (needsChannels && !member?.permissions?.has(PermissionFlagsBits.ManageChannels)) return { text: "You need **Manage Channels** permission for this plan." };
     if (needsRoles && !member?.permissions?.has(PermissionFlagsBits.ManageRoles)) return { text: "You need **Manage Roles** permission for this plan." };
@@ -820,7 +820,7 @@ async function processUserRequest(target, guild, userId, prompt, member, current
 
   if (permissionAction) {
     const wantedChannel = plan.target === "this" ? currentChannel?.id : plan.target;
-    const channel = findGuildChannel(guild, wantedChannel, [ChannelType.GuildText, ChannelType.GuildVoice, ChannelType.GuildCategory]);
+    const channel = findGuildChannel(guild, wantedChannel, [ChannelType.GuildText, ChannelType.GuildVoice, ChannelType.GuildStageVoice, ChannelType.GuildCategory]);
     if (!channel) return { text: "Which channel should I update? Please give its exact name." };
     const wantedRole = typeof plan.role === "string" ? plan.role.trim() : "";
     const role = guild.roles.cache.find(r => r.name.toLowerCase() === wantedRole.toLowerCase() || r.id === wantedRole);
@@ -837,7 +837,7 @@ async function processUserRequest(target, guild, userId, prompt, member, current
   }
 
   const wanted = plan.target === "this" ? currentChannel?.id : plan.target;
-  const channel = findGuildChannel(guild, wanted, [ChannelType.GuildText, ChannelType.GuildVoice, ChannelType.GuildCategory]);
+  const channel = findGuildChannel(guild, wanted, [ChannelType.GuildText, ChannelType.GuildVoice, ChannelType.GuildStageVoice, ChannelType.GuildCategory]);
   if (!channel) return { text: "I couldn't identify that channel. Please give its exact name." };
   if (action === "rename_channel") {
     const name = typeof plan.name === "string" ? plan.name.trim() : "";
@@ -882,7 +882,7 @@ async function processUserRequest(target, guild, userId, prompt, member, current
   }
 
   if (action === "move_channel") {
-    if (![ChannelType.GuildText, ChannelType.GuildVoice].includes(channel.type)) {
+    if (![ChannelType.GuildText, ChannelType.GuildVoice, ChannelType.GuildStageVoice].includes(channel.type)) {
       return { text: "I can move text and voice channels, but not category channels." };
     }
     const destination = typeof plan.parent === "string" ? plan.parent.trim() : "";
