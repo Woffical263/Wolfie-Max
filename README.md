@@ -37,7 +37,7 @@ Never commit your real `.env` file or share API keys and bot tokens.
 - Wolfie can use available custom server emojis naturally in responses.
 - Occasional context-aware GIF replies through KLIPY, using its high content-safety filter, direct media URLs, and required attribution. Configure `KLIPY_API_KEY` in the hosting environment to enable it; the feature stays off when the key is missing.
 - Smart Autopilot with Quiet, Balanced, Active, and Adaptive participation modes.
-- Adaptive Autopilot can add occasional context-matched emoji reactions in its selected channel, with per-user and per-channel cooldowns; it checks the bot's Add Reactions permission and respects individual privacy opt-outs.
+- Balanced, Active, and Adaptive Autopilot can add occasional context-matched emoji reactions in the selected channel; Quiet mode does not. Reactions use per-user and per-channel cooldowns, check the bot's Add Reactions permission, and respect individual privacy opt-outs.
 - Direct mentions, replies to Wolfie Max, and pending confirmations work in every server text channel, even when Autopilot is disabled.
 - Conversational channel and category creation, renaming, and deletion.
 - Role creation, renaming, deletion, and supported per-channel role permission changes.
