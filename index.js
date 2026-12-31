@@ -425,8 +425,8 @@ function findGuildRole(guild, value) {
   const mentionId = raw.match(/^<@&(\d{17,20})>$/)?.[1];
   const roleId = mentionId || raw;
   const normalized = roleId.replace(/^@/, "").toLowerCase();
-  return guild.roles.cache.find(role => role.id !== guild.id &&
-    (role.id === roleId || role.name.toLowerCase() === normalized)
+  return guild.roles.cache.find(role =>
+    role.id === roleId || role.name.toLowerCase() === normalized
   ) || null;
 }
 
@@ -434,7 +434,7 @@ function resolveDiscordMentions(plan, prompt, guild, currentChannel) {
   if (!plan || typeof plan !== "object") return plan;
   const source = String(prompt || "");
   const channels = [...source.matchAll(/<#(\d{17,20})>/g)].map(m => guild.channels.cache.get(m[1])).filter(Boolean);
-  const roles = [...source.matchAll(/<@&(\d{17,20})>/g)].map(m => guild.roles.cache.get(m[1])).filter(r => r && r.id !== guild.id);
+  const roles = [...source.matchAll(/<@&(\d{17,20})>/g)].map(m => guild.roles.cache.get(m[1])).filter(Boolean);
   const users = [...source.matchAll(/<@!?(\d{17,20})>/g)].map(m => m[1]);
   const resolve = (step, ci = 0, ri = 0) => {
     if (!step || typeof step !== "object") return step;
