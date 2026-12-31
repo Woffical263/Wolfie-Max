@@ -13,7 +13,8 @@ process.on("unhandledRejection", (reason) => {
 
 const {
   Client, GatewayIntentBits, Events, MessageFlags, EmbedBuilder, REST, Routes,
-  SlashCommandBuilder, PermissionFlagsBits, ChannelType
+  SlashCommandBuilder, PermissionFlagsBits, ChannelType,
+  ActionRowBuilder, ButtonBuilder, ButtonStyle
 } = require("discord.js");
 const { askAI } = require("./ai/manager");
 const { SYSTEM_PROMPT } = require("./ai/prompts");
@@ -127,26 +128,7 @@ const commands = [
     .addStringOption(option => option.setName("message").setDescription("What would you like to ask?").setRequired(true).setMaxLength(1800)),
   new SlashCommandBuilder()
     .setName("settings")
-    .setDescription("Configure Wolfie Max for this server")
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
-    .addStringOption(option => option.setName("mode").setDescription("How Wolfie Max should format replies").setRequired(true)
-      .addChoices(
-        { name: "Automatic", value: "auto" },
-        { name: "Normal messages", value: "messages" },
-        { name: "Embeds only", value: "embeds" }
-      ))
-    .addStringOption(option => option.setName("style").setDescription("How Wolfie Max should sound").setRequired(false)
-      .addChoices(
-        { name: "Bot-like", value: "bot" },
-        { name: "Natural", value: "natural" }
-      ))
-    .addStringOption(option => option.setName("personality").setDescription("Wolfie Max's personality in this server").setRequired(false)
-      .addChoices(
-        { name: "Friendly", value: "friendly" },
-        { name: "Professional", value: "professional" },
-        { name: "Funny", value: "funny" },
-        { name: "Strict", value: "strict" }
-      )),
+    .setDescription("Open the interactive Wolfie Max settings dashboard"),
   new SlashCommandBuilder()
     .setName("privacy")
     .setDescription("Opt out of shared AI conversation context in this server")
