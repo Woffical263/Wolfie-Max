@@ -302,16 +302,12 @@ async function processUserRequest(target, guild, userId, prompt, member, current
   const roleActions = ["create_role", "rename_role", "delete_role"];
   const moderationActions = ["timeout_member", "kick_member", "ban_member"];
   const supportedActions = [...channelActions, ...roleActions, ...moderationActions, "set_channel_role_permission"];
-  if (!supportedActions.includes(action)) {
-    const explicitModeration = detectExplicitModerationRequest(prompt);
-    if (explicitModeration) {
-      plan = { ...explicitModeration, ...(plan || {}) };
-      // Keep the explicit parser's action and verified target/duration.
-      plan.action = explicitModeration.action;
-      if (explicitModeration.target) plan.target = explicitModeration.target;
-      if (explicitModeration.duration_minutes) plan.duration_minutes = explicitModeration.duration_minutes;
-      action = plan.action;
-    }
+  // Explicit moderation commands are parsed from the user's actual text,
+  // rather than allowing an AI classification guess to change the requested action.
+  const explicitModeration = detectExplicitModerationRequest(prompt);
+  if (explicitModeration) {
+    plan = { ...(plan || {}), ...explicitModeration };
+    action = explicitModeration.action;
   }
   const permissionAction = action === "set_channel_role_permission";
   if (!supportedActions.includes(action)) {
