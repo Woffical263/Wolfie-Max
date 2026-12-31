@@ -284,10 +284,10 @@ async function classifyManagementRequest(guild, prompt) {
     { role: "system", content: [
       "Classify explicit Discord management requests. Return exactly one JSON object, no markdown.",
       "Actions: none, multi_step, create_text_channel, create_voice_channel, create_stage_channel, create_spoiler_channel, create_category, rename_channel, edit_channel, move_channel, delete_channel, create_role, rename_role, delete_role, assign_role, remove_role, set_channel_role_permission, set_role_permission, move_role, timeout_member, kick_member, ban_member.",
-      'JSON: {"action":string,"name":string|null,"target":string|null,"parent":string|null,"topic":string|null,"slowmode_seconds":number|null,"role":string|null,"permission":string|null,"value":string|null,"duration_minutes":number|null,"reason":string|null,"steps":[{"action":string,"name":string|null,"target":string|null,"parent":string|null,"topic":string|null,"slowmode_seconds":number|null,"role":string|null,"permission":string|null,"value":string|null}]}.',
+      'JSON: {"action":string,"name":string|null,"target":string|null,"parent":string|null,"topic":string|null,"description":string|null,"slowmode_seconds":number|null,"role":string|null,"permission":string|null,"value":string|null,"duration_minutes":number|null,"reason":string|null,"steps":[{"action":string,"name":string|null,"target":string|null,"parent":string|null,"topic":string|null,"description":string|null,"slowmode_seconds":number|null,"role":string|null,"permission":string|null,"value":string|null}]}.',
       "For a clear request containing multiple server changes, use action multi_step and return 2 to 6 ordered steps. Multi-step plans may contain create_text_channel, create_voice_channel, create_stage_channel, create_spoiler_channel, create_category, rename_channel, edit_channel, move_channel, create_role, rename_role, move_role, and set_role_permission. Never include deletion or moderation in a multi-step plan.",
       "Only act on clear requests, not questions or hypotheticals.",
-      "Create channel/category uses name and optional parent. create_stage_channel creates a Discord Stage channel (GuildStageVoice); if the server is not a Community server, Discord may reject it. create_spoiler_channel creates a normal text channel visible to @everyone, with a clear spoiler-warning topic; do not make it private. Channel rename/delete uses target. edit_channel uses target plus any requested name, topic (the Discord channel description), or slowmode_seconds (0 to 21600). Do not invent fields the user did not request. Moving a channel uses target for the exact channel name and parent for the exact destination category name; use parent 'none' only when explicitly moving it out of a category. Role create uses name. Role rename/delete uses target and rename also new name.",
+      "Create channel/category uses name and optional parent. create_stage_channel creates a Discord Stage channel (GuildStageVoice); if the server is not a Community server, Discord may reject it. create_spoiler_channel creates a normal text channel visible to @everyone, with a clear spoiler-warning topic; do not make it private. Channel rename/delete uses target. edit_channel uses target plus any requested name, topic or description (both mean the Discord channel description), or slowmode_seconds (0 to 21600). Put description text in topic; if using the description JSON key, set description and leave topic null. Do not invent fields the user did not request. Moving a channel uses target for the exact channel name and parent for the exact destination category name; use parent 'none' only when explicitly moving it out of a category. Role create uses name. Role rename/delete uses target and rename also new name.",
       "Channel role permission uses target channel, role name, permission and value allow/deny. Server role permission uses role as exact existing role name, permission as one supported low-risk permission, and value allow/deny. Moving a role uses target as the role to move, parent as the reference role, and value above or below. Role assignment/removal uses target as an explicit Discord user ID or mention and role as the exact existing role name.",
       "Allowed channel permissions: ViewChannel, SendMessages, ReadMessageHistory, AddReactions, AttachFiles, EmbedLinks, ManageMessages, Connect, Speak, UseVAD.",
       "Never grant Administrator, ManageGuild, ManageRoles, ManageChannels, ManageWebhooks, ManageExpressions, ManageEvents, BanMembers, KickMembers, ModerateMembers, MentionEveryone, or ViewAuditLog. Only use low-risk role permissions: ViewChannel, SendMessages, ReadMessageHistory, AddReactions, AttachFiles, EmbedLinks, Connect, Speak, UseVAD, UseApplicationCommands, CreatePublicThreads, SendMessagesInThreads, UseExternalEmojis, UseExternalStickers.",
@@ -297,15 +297,25 @@ async function classifyManagementRequest(guild, prompt) {
     ].join(" ") },
     { role: "user", content: "Channels: " + JSON.stringify(channelList) + "\nRoles: " + JSON.stringify(roleList) + "\nRequest: " + prompt }
   ]);
-  return parseJsonObject(result.text);
+  const plan = parseJsonObject(result.text);
+  if (plan && plan.topic == null && typeof plan.description === "string") plan.topic = plan.description;
+  if (plan && Array.isArray(plan.steps)) {
+    plan.steps = plan.steps.map(step => step && step.topic == null && typeof step.description === "string"
+      ? { ...step, topic: step.description }
+      : step);
+  }
+  return plan;
 }
 
 function findGuildChannel(guild, name, allowedTypes) {
   if (!name) return null;
-  const normalized = String(name).trim().toLowerCase();
+  const raw = String(name).trim();
+  const mentionId = raw.match(/^<#(\d{17,20})>$/)?.[1];
+  const channelId = mentionId || raw;
+  const normalized = channelId.replace(/^#/, "").toLowerCase();
   return guild.channels.cache.find(channel =>
     allowedTypes.includes(channel.type) &&
-    (channel.name.toLowerCase() === normalized || channel.id === name)
+    (channel.name.toLowerCase() === normalized || channel.id === channelId)
   ) || null;
 }
 
@@ -850,7 +860,7 @@ async function processUserRequest(target, guild, userId, prompt, member, current
   if (action === "edit_channel") {
     if (channel.type !== ChannelType.GuildText) return { text: "I can currently edit descriptions and slowmode on text channels. Please choose a text channel." };
     const name = typeof plan.name === "string" && plan.name.trim() ? plan.name.trim() : null;
-    const topic = typeof plan.topic === "string" ? plan.topic : null;
+    const topic = typeof plan.topic === "string" ? plan.topic : (typeof plan.description === "string" ? plan.description : null);
     const slowmodeSeconds = plan.slowmode_seconds === null || plan.slowmode_seconds === undefined ? null : Number(plan.slowmode_seconds);
     if (name !== null && name.length > 100) return { text: "Channel names must be 100 characters or fewer." };
     if (topic !== null && topic.length > 1024) return { text: "A Discord channel description (topic) must be 1,024 characters or fewer." };
@@ -877,7 +887,7 @@ async function processUserRequest(target, guild, userId, prompt, member, current
       return { text: "Verified — updated **" + fresh.name + "**.", ok: true };
     } catch (error) {
       console.error("[Wolfie Max] Channel edit failed:", { guildId: guild.id, channelId: channel.id, code: error.code, status: error.status, message: error.message });
-      return { text: "Discord could not edit that channel. Error " + (error.code || error.status || "unknown") + ": " + error.message + ". Check Wolfie's **Manage Channels** permission." };
+      return { text: "Discord could not edit that channel. Error " + (error.code || error.status || "unknown") + ": " + error.message + ". Check that Wolfie has **Manage Channels**, that the channel is a text channel, and that the description is no longer than 1,024 characters." };
     }
   }
 
