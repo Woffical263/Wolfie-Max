@@ -82,9 +82,31 @@ const dataDir = path.join(__dirname, "data");
 const settingsPath = path.join(dataDir, "guild-settings.json");
 const privacyPath = path.join(dataDir, "privacy-settings.json");
 const memoryPath = path.join(dataDir, "server-memory.json");
+const managerBypassPath = path.join(dataDir, "manager-bypasses.json");
 const guildSettings = new Map();
 const optedOutUsers = new Set();
 const serverMemory = new Map();
+const managerBypasses = new Map();
+
+function loadManagerBypasses() {
+  try {
+    if (!fs.existsSync(managerBypassPath)) return;
+    const parsed = JSON.parse(fs.readFileSync(managerBypassPath, "utf8"));
+    for (const [guildId, ids] of Object.entries(parsed)) {
+      if (Array.isArray(ids)) managerBypasses.set(guildId, new Set(ids.filter(id => typeof id === "string" && /^\\d{17,20}$/.test(id))));
+    }
+  } catch (error) { console.error("[Wolfie Max] Could not load Manage Server bypasses:", error.message); }
+}
+function saveManagerBypasses() {
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.writeFileSync(managerBypassPath, JSON.stringify(Object.fromEntries([...managerBypasses].map(([guildId, ids]) => [guildId, [...ids]])), null, 2));
+}
+function hasManagerBypass(guildId, userId) {
+  return Boolean(managerBypasses.get(String(guildId))?.has(String(userId)));
+}
+function canManageBypassList(interaction) {
+  return Boolean(interaction?.guild && (interaction.user.id === interaction.guild.ownerId || isTrustedOwner(interaction.user.id)));
+}
 
 function loadSettings() {
   try {
@@ -158,7 +180,7 @@ function isTrustedOwner(userId) {
   return trustedOwnerIds.has(String(userId || ""));
 }
 function hasServerManagerAccess(interaction) {
-  return Boolean(interaction?.memberPermissions?.has(PermissionFlagsBits.ManageGuild) || isTrustedOwner(interaction?.user?.id));
+  return Boolean(interaction?.memberPermissions?.has(PermissionFlagsBits.ManageGuild) || isTrustedOwner(interaction?.user?.id) || hasManagerBypass(interaction?.guildId, interaction?.user?.id));
 }
 
 function getSettings(guildId) {
@@ -246,9 +268,13 @@ const commands = [
     .setName("status")
     .setDescription("Show Wolfie Max service configuration and runtime status"),
   new SlashCommandBuilder()
+    .setName("bypass")
+    .setDescription("Manage the server Manage Server permission bypass list")
+    .addStringOption(option => option.setName("action").setDescription("Add, remove, or list bypasses").setRequired(true).addChoices({ name: "Add member", value: "add" }, { name: "Remove member", value: "remove" }, { name: "List members", value: "list" }))
+    .addUserOption(option => option.setName("member").setDescription("Member to add or remove").setRequired(false)),
+  new SlashCommandBuilder()
     .setName("autopilot")
     .setDescription("Enable or disable Smart Autopilot in a channel")
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addChannelOption(option => option.setName("channel").setDescription("The text channel for Autopilot").setRequired(true).addChannelTypes(ChannelType.GuildText))
     .addBooleanOption(option => option.setName("enabled").setDescription("Turn Autopilot on or off").setRequired(true))
     .addStringOption(option => option.setName("activity").setDescription("How actively Wolfie should join conversations").setRequired(false)
@@ -269,6 +295,7 @@ const { monitorClient } = require("sillydev/monitoring/discord");
 monitorClient(client);
 
 loadSettings();
+loadManagerBypasses();
 loadPrivacy();
 loadServerMemory();
 
@@ -1362,7 +1389,7 @@ function getExplicitGifFailureMessage(result) {
 function buildSettingsPanel(guildId, userId, page = "home", memberPermissions = null, isOwner = false) {
   const settings = getSettings(guildId);
   const optedOut = optedOutUsers.has(guildId + ":" + userId);
-  const canManage = Boolean(memberPermissions?.has(PermissionFlagsBits.ManageGuild) || isTrustedOwner(userId));
+  const canManage = Boolean(memberPermissions?.has(PermissionFlagsBits.ManageGuild) || isTrustedOwner(userId) || hasManagerBypass(guildId, userId));
   const savedFacts = (serverMemory.get(guildId) || []).length;
   const pages = {
     home: {
@@ -1801,6 +1828,29 @@ client.on(Events.InteractionCreate, async interaction => {
   if (interaction.commandName === "settings") {
     if (!interaction.guildId) return interaction.reply({content:"Open settings inside a Discord server.",flags:MessageFlags.Ephemeral});
     return interaction.reply({ ...buildSettingsPanel(interaction.guildId,interaction.user.id,"home",interaction.memberPermissions,interaction.user.id === interaction.guild?.ownerId), flags: MessageFlags.Ephemeral });
+  }
+
+  if (interaction.commandName === "bypass") {
+    if (!interaction.guild || !canManageBypassList(interaction)) return interaction.reply({ content: "Only the Discord server owner or a Wolfie Max trusted owner can manage this bypass list.", flags: MessageFlags.Ephemeral });
+    const action = interaction.options.getString("action", true);
+    const target = interaction.options.getUser("member");
+    const ids = managerBypasses.get(interaction.guildId) || new Set();
+    if (action === "list") {
+      const members = [...ids];
+      return interaction.reply({ content: members.length ? "**Manage Server bypass list**\\n" + members.map((id, index) => (index + 1) + ". <@" + id + "> (" + id + ")").join("\\n") : "The Manage Server bypass list is empty.", flags: MessageFlags.Ephemeral });
+    }
+    if (!target) return interaction.reply({ content: "Select a member to add or remove.", flags: MessageFlags.Ephemeral });
+    if (target.bot) return interaction.reply({ content: "Bot accounts cannot be added to this bypass list.", flags: MessageFlags.Ephemeral });
+    if (target.id === interaction.guild.ownerId || isTrustedOwner(target.id)) return interaction.reply({ content: "That account already has owner-level access and does not need a bypass.", flags: MessageFlags.Ephemeral });
+    if (action === "add") {
+      if (ids.has(target.id)) return interaction.reply({ content: target.tag + " is already on the bypass list.", flags: MessageFlags.Ephemeral });
+      if (ids.size >= 50) return interaction.reply({ content: "The bypass list is full (50 members). Remove someone before adding another.", flags: MessageFlags.Ephemeral });
+      ids.add(target.id); managerBypasses.set(interaction.guildId, ids); saveManagerBypasses();
+      return interaction.reply({ content: "Added <@" + target.id + "> to this server Manage Server bypass list. They can now use Wolfie Max features that require Manage Server.", flags: MessageFlags.Ephemeral });
+    }
+    if (!ids.delete(target.id)) return interaction.reply({ content: target.tag + " is not on the bypass list.", flags: MessageFlags.Ephemeral });
+    managerBypasses.set(interaction.guildId, ids); saveManagerBypasses();
+    return interaction.reply({ content: "Removed <@" + target.id + "> from this server Manage Server bypass list.", flags: MessageFlags.Ephemeral });
   }
 
   if (interaction.commandName === "autopilot") {
