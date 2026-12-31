@@ -66,8 +66,8 @@ async function createSpeech(text) {
       model: process.env.GROQ_TTS_MODEL || "canopylabs/orpheus-v1-english",
       voice: process.env.GROQ_TTS_VOICE || "austin",
       input: String(text).slice(0, 200),
-      // Slightly slower delivery; supported speech endpoint speed range is 0.5–5.
-      speed: 0.8,
+      // Use the endpoint's minimum supported speed for a substantially slower delivery.
+      speed: 0.5,
       response_format: "wav",
       sample_rate: 48000
     }),
@@ -81,7 +81,7 @@ async function createSpeech(text) {
 }
 
 function splitSpeech(text) {
-  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  const clean = String(text || "").replace(/\\s+/g, " ").trim();
   if (!clean) return [];
   const sentences = clean.match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [clean];
   const chunks = [];
