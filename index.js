@@ -3,6 +3,50 @@ require("dotenv").config();
 
 const fs = require("node:fs");
 const path = require("node:path");
+
+// Silly Development can launch MAIN_FILE as well as the configured startup
+// command. Prevent both launch paths from creating duplicate Discord clients.
+const instanceLockPath = path.join(__dirname, ".wolfie-max-instance.lock");
+let ownsInstanceLock = false;
+for (let attempt = 0; attempt < 2; attempt++) {
+  try {
+    const lockFd = fs.openSync(instanceLockPath, "wx");
+    fs.writeFileSync(lockFd, String(process.pid));
+    fs.closeSync(lockFd);
+    ownsInstanceLock = true;
+    break;
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    let existingPid = 0;
+    try {
+      existingPid = Number(fs.readFileSync(instanceLockPath, "utf8").trim());
+    } catch {}
+    let existingProcessIsAlive = false;
+    if (Number.isInteger(existingPid) && existingPid > 0 && existingPid !== process.pid) {
+      try {
+        process.kill(existingPid, 0);
+        existingProcessIsAlive = true;
+      } catch (checkError) {
+        existingProcessIsAlive = checkError.code === "EPERM";
+      }
+    }
+    if (existingProcessIsAlive) {
+      console.log("[Wolfie Max] Another instance is already running (PID " + existingPid + "). This duplicate launch will exit.");
+      process.exit(0);
+    }
+    try { fs.unlinkSync(instanceLockPath); } catch {}
+  }
+}
+if (!ownsInstanceLock) {
+  console.error("[Wolfie Max] Could not acquire the single-instance lock; refusing to start a duplicate client.");
+  process.exit(1);
+}
+process.on("exit", () => {
+  try {
+    const ownerPid = Number(fs.readFileSync(instanceLockPath, "utf8").trim());
+    if (ownerPid === process.pid) fs.unlinkSync(instanceLockPath);
+  } catch {}
+});
 process.on("uncaughtException", (error) => {
   console.error("[Wolfie Max] Uncaught exception:", error);
   process.exit(1);
