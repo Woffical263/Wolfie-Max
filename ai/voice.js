@@ -143,7 +143,7 @@ function splitSpeech(text) {
 
 
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
-const MAX_UPLOAD_SECONDS = 600;
+const MAX_UPLOAD_SECONDS = 300;
 const ALLOWED_AUDIO_EXTENSIONS = new Set([".mp3", ".wav", ".ogg", ".oga", ".m4a", ".aac", ".flac"]);
 function convertUploadToWav(input) {
   if (!ffmpegPath) throw new Error("FFmpeg is unavailable.");
