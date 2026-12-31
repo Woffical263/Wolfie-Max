@@ -599,10 +599,10 @@ const KLIPY_CHANNEL_COOLDOWN_MS = 8 * 60 * 1000;
 
 function getGifSearchQuery(prompt, response) {
   const combined = (String(prompt || "") + " " + String(response || "")).toLowerCase();
-  if (/\\b(lol|lmao|haha|hahaha|funny|joke|bruh|meme)\\b/.test(combined)) return "funny reaction";
-  if (/\\b(congratulations|congrats|won|winner|success|lets go|let's go|awesome|great job)\\b/.test(combined)) return "celebration reaction";
-  if (/\\b(wow|omg|no way|seriously|surprised|shocked)\\b/.test(combined)) return "surprised reaction";
-  if (/\\b(sorry|sad|unfortunately|that sucks|rough day)\\b/.test(combined)) return "sympathetic reaction";
+  if (/\b(lol|lmao|haha|hahaha|funny|joke|bruh|meme)\b/.test(combined)) return "funny reaction";
+  if (/\b(congratulations|congrats|won|winner|success|lets go|let's go|awesome|great job)\b/.test(combined)) return "celebration reaction";
+  if (/\b(wow|omg|no way|seriously|surprised|shocked)\b/.test(combined)) return "surprised reaction";
+  if (/\b(sorry|sad|unfortunately|that sucks|rough day)\b/.test(combined)) return "sympathetic reaction";
   return null;
 }
 
@@ -640,7 +640,9 @@ async function maybeSendKlipyGif(target, guildId, userId, prompt, response) {
     const items = Array.isArray(payload?.data?.data) ? payload.data.data : [];
     const item = items[0];
     const gifUrl = item?.file?.hd?.gif?.url || item?.file?.md?.gif?.url || item?.file?.gif?.url;
-    if (payload?.result !== true || !item?.slug || !gifUrl || !/^https:\\/\\/static\\d?\\.klipy\\.com\\//i.test(gifUrl)) {
+    const mediaUrl = new URL(gifUrl);
+    const allowedMediaHosts = new Set(["static.klipy.com", "static1.klipy.com", "static2.klipy.com"]);
+    if (payload?.result !== true || !item?.slug || !gifUrl || mediaUrl.protocol !== "https:" || !allowedMediaHosts.has(mediaUrl.hostname)) {
       console.warn("[Wolfie Max] KLIPY returned no usable GIF.");
       return;
     }
