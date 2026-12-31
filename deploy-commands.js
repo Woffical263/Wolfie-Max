@@ -67,6 +67,16 @@ const commands = [
           { name: "Hannah", value: "hannah" }
         ))),
   new SlashCommandBuilder()
+    .setName("music")
+    .setDescription("Play uploaded audio files in Wolfie's voice channel")
+    .addSubcommand(sub => sub.setName("play").setDescription("Add an uploaded audio file to the music queue")
+      .addAttachmentOption(option => option.setName("file").setDescription("Audio file (MP3, WAV, OGG, M4A, AAC, or FLAC; max 20 MB)").setRequired(true)))
+    .addSubcommand(sub => sub.setName("pause").setDescription("Pause the current track"))
+    .addSubcommand(sub => sub.setName("resume").setDescription("Resume the current track"))
+    .addSubcommand(sub => sub.setName("skip").setDescription("Skip the current track"))
+    .addSubcommand(sub => sub.setName("stop").setDescription("Stop playback and clear the queue"))
+    .addSubcommand(sub => sub.setName("queue").setDescription("Show the current track and upcoming uploads")),
+  new SlashCommandBuilder()
     .setName("status")
     .setDescription("Show Wolfie Max service configuration and runtime status"),
   new SlashCommandBuilder()
