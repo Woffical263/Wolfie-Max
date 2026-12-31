@@ -283,8 +283,9 @@ async function classifyManagementRequest(guild, prompt) {
   const result = await askAI([
     { role: "system", content: [
       "Classify explicit Discord management requests. Return exactly one JSON object, no markdown.",
-      "Actions: none, create_text_channel, create_voice_channel, create_category, rename_channel, move_channel, delete_channel, create_role, rename_role, delete_role, assign_role, remove_role, set_channel_role_permission, timeout_member, kick_member, ban_member.",
-      'JSON: {"action":string,"name":string|null,"target":string|null,"parent":string|null,"role":string|null,"permission":string|null,"value":string|null,"duration_minutes":number|null,"reason":string|null}.',
+      "Actions: none, multi_step, create_text_channel, create_voice_channel, create_category, rename_channel, move_channel, delete_channel, create_role, rename_role, delete_role, assign_role, remove_role, set_channel_role_permission, timeout_member, kick_member, ban_member.",
+      'JSON: {"action":string,"name":string|null,"target":string|null,"parent":string|null,"role":string|null,"permission":string|null,"value":string|null,"duration_minutes":number|null,"reason":string|null,"steps":[{"action":string,"name":string|null,"target":string|null,"parent":string|null,"role":string|null,"permission":string|null,"value":string|null}]}.',
+      "For a clear request containing multiple server changes, use action multi_step and return 2 to 6 ordered steps. Multi-step plans may only contain create_text_channel, create_voice_channel, create_category, rename_channel, move_channel, create_role, or rename_role. Never include deletion or moderation in a multi-step plan.",
       "Only act on clear requests, not questions or hypotheticals.",
       "Create channel/category uses name and optional parent. Channel rename/delete uses target. Moving a channel uses target for the exact channel name and parent for the exact destination category name; use parent 'none' only when explicitly moving it out of a category. Role create uses name. Role rename/delete uses target and rename also new name.",
       "Channel role permission uses target channel, role name, permission and value allow/deny. Role assignment/removal uses target as an explicit Discord user ID or mention and role as the exact existing role name.",
@@ -385,13 +386,22 @@ async function shouldAutopilotReply(message) {
   return decision?.reply === true;
 }
 
-async function processUserRequest(target, guild, userId, prompt, member, currentChannel) {
+async function processUserRequest(target, guild, userId, prompt, member, currentChannel, options = {}) {
   const key = guild ? guild.id + ":" + userId : null;
-  if (key && pendingActions.has(key)) {
+  if (key && pendingActions.has(key) && !options.skipPending) {
     const pending = pendingActions.get(key);
     if (Date.now() > pending.expiresAt) pendingActions.delete(key);
     else if (/^(yes|y|confirm|do it|go ahead)$/i.test(prompt.trim())) {
       pendingActions.delete(key);
+      if (pending.kind === "multi_step") {
+        const completed = [];
+        for (let i = 0; i < pending.steps.length; i++) {
+          const result = await processUserRequest(target, guild, userId, "Approved plan step " + (i + 1), member, currentChannel, { skipPending: true, skipConfirmation: true, forcedPlan: pending.steps[i] });
+          completed.push((i + 1) + ". " + result.text);
+          if (!result.ok) return { text: "Task stopped at step " + (i + 1) + ".\n" + completed.join("\n") + "\nNo later steps were attempted." };
+        }
+        return { text: "Multi-step task completed!\n" + completed.join("\n") };
+      }
       if (!member?.permissions?.has(pending.requiredPermission)) return { text: "You don't have permission to confirm that change." };
       const bot = await guild.members.fetchMe();
       if (!bot.permissions.has(pending.requiredPermission)) return { text: "I don't have the required Discord permission." };
@@ -402,7 +412,7 @@ async function processUserRequest(target, guild, userId, prompt, member, current
         if (pending.parentId && (!category || category.type !== ChannelType.GuildCategory)) return { text: "That destination category no longer exists." };
         try {
           await channel.setParent(category?.id ?? null, { lockPermissions: false, reason: "Confirmed through Wolfie Max by " + userId });
-          return { text: "Done — moved **" + channel.name + "** " + (category ? "into **" + category.name + "**." : "out of its category.") };
+          return { text: "Done — moved **" + channel.name + "** " + (category ? "into **" + category.name + "**." : "out of its category."), ok: true };
         } catch (error) {
           console.error("[Wolfie Max] Discord channel move failed:", { guildId: guild.id, channelId: channel.id, parentId: category?.id ?? null, code: error.code, status: error.status, message: error.message });
           return { text: "Discord could not move that channel. Error " + (error.code || error.status || "unknown") + ": " + error.message + ". Check Wolfie's **Manage Channels** permission." };
@@ -508,14 +518,25 @@ async function processUserRequest(target, guild, userId, prompt, member, current
     return { text: result.text };
   }
 
-  let plan = null;
-  try { plan = await classifyManagementRequest(guild, prompt); }
-  catch (error) { console.warn("[Wolfie Max] Management intent check failed:", error.message); }
+  let plan = options.forcedPlan || null;
+  if (!plan) {
+    try { plan = await classifyManagementRequest(guild, prompt); }
+    catch (error) { console.warn("[Wolfie Max] Management intent check failed:", error.message); }
+  }
   let action = plan?.action;
   const channelActions = ["create_text_channel", "create_voice_channel", "create_category", "rename_channel", "move_channel", "delete_channel"];
   const roleActions = ["create_role", "rename_role", "delete_role", "assign_role", "remove_role"];
   const moderationActions = ["timeout_member", "kick_member", "ban_member"];
   const supportedActions = [...channelActions, ...roleActions, ...moderationActions, "set_channel_role_permission"];
+  if (action === "multi_step") {
+    const allowed = ["create_text_channel", "create_voice_channel", "create_category", "rename_channel", "move_channel", "create_role", "rename_role"];
+    const steps = Array.isArray(plan.steps) ? plan.steps : [];
+    if (steps.length < 2 || steps.length > 6 || steps.some(step => !step || !allowed.includes(step.action))) return { text: "I couldn't safely build that plan. Multi-step tasks currently support 2 to 6 channel, category, and role setup changes. Deletion and moderation must be requested separately." };
+    const labels = { create_text_channel: "Create text channel", create_voice_channel: "Create voice channel", create_category: "Create category", rename_channel: "Rename channel", move_channel: "Move channel", create_role: "Create role", rename_role: "Rename role" };
+    const preview = steps.map((step, i) => (i + 1) + ". " + labels[step.action] + (step.name ? " **" + String(step.name).slice(0, 100) + "**" : "") + (step.target ? " — " + String(step.target).slice(0, 100) : "") + (step.parent ? " → " + String(step.parent).slice(0, 100) : ""));
+    pendingActions.set(key, { kind: "multi_step", steps, expiresAt: Date.now() + 60000 });
+    return { text: "Here's the plan I propose:\n" + preview.join("\n") + "\n\nI'll run these in order, checking permissions at each step and stopping if anything fails. Reply **yes** within 60 seconds to approve the whole plan, or **no** to cancel. Nothing has changed yet." };
+  }
   // Explicit moderation commands are parsed from the user's actual text,
   // rather than allowing an AI classification guess to change the requested action.
   const explicitModeration = detectExplicitModerationRequest(prompt);
@@ -597,7 +618,7 @@ async function processUserRequest(target, guild, userId, prompt, member, current
     }
     const type = action === "create_category" ? ChannelType.GuildCategory : action === "create_voice_channel" ? ChannelType.GuildVoice : ChannelType.GuildText;
     const created = await guild.channels.create({ name, type, ...(parent && type !== ChannelType.GuildCategory ? { parent } : {}), reason: "Requested through Wolfie Max by " + userId });
-    return { text: "Done — created " + (type === ChannelType.GuildCategory ? "category **" + created.name + "**." : "channel <#" + created.id + ">.") };
+    return { text: "Done — created " + (type === ChannelType.GuildCategory ? "category **" + created.name + "**." : "channel <#" + created.id + ">."), ok: true };
   }
 
   if (action === "create_role") {
@@ -605,7 +626,7 @@ async function processUserRequest(target, guild, userId, prompt, member, current
     if (!name) return { text: "What should I name the new role?" };
     if (name.length > 100) return { text: "Role names must be 100 characters or fewer." };
     const role = await guild.roles.create({ name, reason: "Requested through Wolfie Max by " + userId });
-    return { text: "Done — created the **" + role.name + "** role." };
+    return { text: "Done — created the **" + role.name + "** role.", ok: true };
   }
 
   if (["assign_role", "remove_role"].includes(action)) {
@@ -636,7 +657,7 @@ async function processUserRequest(target, guild, userId, prompt, member, current
       if (name.length > 100) return { text: "Role names must be 100 characters or fewer." };
       const old = role.name;
       await role.setName(name, "Requested through Wolfie Max by " + userId);
-      return { text: "Done — renamed **" + old + "** to **" + role.name + "**." };
+      return { text: "Done — renamed **" + old + "** to **" + role.name + "**.", ok: true };
     }
     if (getSettings(guild.id).requireConfirmations !== false) {
       pendingActions.set(key, { kind: "delete_role", roleId: role.id, label: role.name, requiredPermission: required, expiresAt: Date.now() + 60000 });
@@ -673,7 +694,7 @@ async function processUserRequest(target, guild, userId, prompt, member, current
     if (name.length > 100) return { text: "Channel names must be 100 characters or fewer." };
     const old = channel.name;
     await channel.setName(name, "Requested through Wolfie Max by " + userId);
-    return { text: "Done — renamed **" + old + "** to **" + channel.name + "**." };
+    return { text: "Done — renamed **" + old + "** to **" + channel.name + "**.", ok: true };
   }
   if (action === "move_channel") {
     if (![ChannelType.GuildText, ChannelType.GuildVoice].includes(channel.type)) {
@@ -686,7 +707,7 @@ async function processUserRequest(target, guild, userId, prompt, member, current
     if (!removeParent && !category) return { text: "I couldn't find the destination category **" + destination + "**. Please use its exact name." };
     if (category && channel.parentId === category.id) return { text: "**" + channel.name + "** is already in **" + category.name + "**." };
     if (!category && !channel.parentId) return { text: "**" + channel.name + "** is already uncategorized." };
-    if (getSettings(guild.id).requireConfirmations !== false) {
+    if (!options.skipConfirmation && getSettings(guild.id).requireConfirmations !== false) {
       pendingActions.set(key, { kind: "move_channel", channelId: channel.id, parentId: category?.id ?? null, requiredPermission: required, expiresAt: Date.now() + 60000 });
       return { text: "Confirm: move **" + channel.name + "** " + (category ? "into **" + category.name + "**" : "out of its category") + "? Reply **yes** within 60 seconds, or **no** to cancel. Existing channel permissions will be preserved." };
     }
