@@ -59,7 +59,17 @@ const commands = [
     .addSubcommand(sub => sub.setName("leave").setDescription("Disconnect Wolfie from voice"))
     .addSubcommand(sub => sub.setName("consent").setDescription("Opt in to having your speech processed by Wolfie"))
     .addSubcommand(sub => sub.setName("revoke").setDescription("Stop Wolfie from processing your speech"))
-    .addSubcommand(sub => sub.setName("status").setDescription("Check voice connection and consent status")),
+    .addSubcommand(sub => sub.setName("status").setDescription("Check voice connection and consent status"))
+    .addSubcommand(sub => sub.setName("setvoice").setDescription("Choose Wolfie's voice for this server session")
+      .addStringOption(option => option.setName("voice").setDescription("Voice to use").setRequired(true)
+        .addChoices(
+          { name: "Austin", value: "austin" },
+          { name: "Daniel", value: "daniel" },
+          { name: "Troy", value: "troy" },
+          { name: "Autumn", value: "autumn" },
+          { name: "Diana", value: "diana" },
+          { name: "Hannah", value: "hannah" }
+        ))),
   new SlashCommandBuilder()
     .setName("status")
     .setDescription("Show Wolfie Max service configuration and runtime status"),
