@@ -28,7 +28,7 @@ for (let attempt = 0; attempt < 3; attempt++) {
     let existingWolfieProcess = false;
     if (Number.isInteger(existingPid) && existingPid > 0 && existingPid !== process.pid) {
       try {
-        const commandLine = fs.readFileSync("/proc/" + existingPid + "/cmdline", "utf8").split("\\0").filter(Boolean);
+        const commandLine = fs.readFileSync("/proc/" + existingPid + "/cmdline", "utf8").split("\0").filter(Boolean);
         existingWolfieProcess = commandLine.some((arg) => path.basename(arg) === "index.js");
       } catch {}
     }
