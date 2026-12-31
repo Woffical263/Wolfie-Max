@@ -217,7 +217,17 @@ const commands = [
     .addSubcommand(sub => sub.setName("leave").setDescription("Disconnect Wolfie from voice"))
     .addSubcommand(sub => sub.setName("consent").setDescription("Opt in to having your speech processed by Wolfie"))
     .addSubcommand(sub => sub.setName("revoke").setDescription("Stop Wolfie from processing your speech"))
-    .addSubcommand(sub => sub.setName("status").setDescription("Check voice connection and consent status")),
+    .addSubcommand(sub => sub.setName("status").setDescription("Check voice connection and consent status"))
+    .addSubcommand(sub => sub.setName("setvoice").setDescription("Choose Wolfie's voice for this server session")
+      .addStringOption(option => option.setName("voice").setDescription("Voice to use").setRequired(true)
+        .addChoices(
+          { name: "Austin", value: "austin" },
+          { name: "Daniel", value: "daniel" },
+          { name: "Troy", value: "troy" },
+          { name: "Autumn", value: "autumn" },
+          { name: "Diana", value: "diana" },
+          { name: "Hannah", value: "hannah" }
+        ))),
   new SlashCommandBuilder()
     .setName("status")
     .setDescription("Show Wolfie Max service configuration and runtime status"),
@@ -1130,6 +1140,16 @@ client.on(Events.InteractionCreate, async interaction => {
         await session.textChannel.send("🐺 Wolfie has left the voice channel. Voice processing has stopped.").catch(() => {});
       }
       return interaction.editReply({ content: "Disconnected from voice. All voice consent for this session has been cleared.", flags: MessageFlags.Ephemeral });
+    }
+
+    if (action === "setvoice") {
+      if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
+        return interaction.editReply({ content: "You need Manage Server permission to change the server voice.", flags: MessageFlags.Ephemeral });
+      }
+      if (!session) return interaction.editReply({ content: "Wolfie is not connected to voice. Use /voice join first.", flags: MessageFlags.Ephemeral });
+      const selectedVoice = interaction.options.getString("voice", true);
+      voiceChat.setVoice(interaction.guildId, selectedVoice);
+      return interaction.editReply({ content: "Wolfie's voice for this server session is now **" + selectedVoice[0].toUpperCase() + selectedVoice.slice(1) + "**. The change applies to the next spoken reply.", flags: MessageFlags.Ephemeral });
     }
 
     if (action === "status") {
