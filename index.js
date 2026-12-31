@@ -1188,14 +1188,14 @@ client.on(Events.InteractionCreate, async interaction => {
 
 function chooseAdaptiveReaction(content) {
   const text = String(content || "").toLowerCase();
-  if (!text.trim() || /^\\s*[!/.]/.test(text)) return null;
-  if (/\\b(thank(s| you)|appreciate it|you\\s+rock|much appreciated)\\b/.test(text)) return "💚";
-  if (/\\b(congrats|congratulations|we did it|lets go|let's go|finally|huge win|proud of)\\b/.test(text)) return "🎉";
-  if (/\\b(lol|lmao|lmfao|rofl|that's hilarious|thats hilarious|so funny)\\b/.test(text)) return "😂";
-  if (/\\b(sad|that sucks|sorry to hear|rough day|i'm sorry|im sorry|miss you)\\b/.test(text)) return "💙";
-  if (/\\b(confused|i don't get|i dont get|what does .* mean|how does .* work)\\b/.test(text)) return "🤔";
-  if (/\\b(awesome|amazing|nice work|great job|well done|good idea)\\b/.test(text)) return "🙌";
-  if (/\\b(hello|hey everyone|good morning|good evening)\\b/.test(text)) return "👋";
+  if (!text.trim() || /^\s*[!/.]/.test(text)) return null;
+  if (/\b(thank(s| you)|appreciate it|you\s+rock|much appreciated)\b/.test(text)) return "💚";
+  if (/\b(congrats|congratulations|we did it|lets go|let's go|finally|huge win|proud of)\b/.test(text)) return "🎉";
+  if (/\b(lol|lmao|lmfao|rofl|that's hilarious|thats hilarious|so funny)\b/.test(text)) return "😂";
+  if (/\b(sad|that sucks|sorry to hear|rough day|i'm sorry|im sorry|miss you)\b/.test(text)) return "💙";
+  if (/\b(confused|i don't get|i dont get|what does .* mean|how does .* work)\b/.test(text)) return "🤔";
+  if (/\b(awesome|amazing|nice work|great job|well done|good idea)\b/.test(text)) return "🙌";
+  if (/\b(hello|hey everyone|good morning|good evening)\b/.test(text)) return "👋";
   if (text.trim().endsWith("?") && text.trim().length > 12) return "🤔";
   return null;
 }
