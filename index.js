@@ -1089,8 +1089,14 @@ client.on(Events.InteractionCreate, async interaction => {
 
     if (action === "status") {
       if (!session) return interaction.reply({ content: "Voice chat is currently off in this server.", flags: MessageFlags.Ephemeral });
+      const botMember = await interaction.guild.members.fetchMe().catch(() => null);
+      const actualChannelId = botMember?.voice?.channelId || null;
+      const connectionState = session.connection.state.status;
+      const channelCheck = actualChannelId === session.voiceChannel.id
+        ? "Confirmed in <#" + actualChannelId + ">"
+        : "Not confirmed in Discord voice state";
       return interaction.reply({
-        content: "🎙️ Connected to <#" + session.voiceChannel.id + ">.\nMembers who opted in: " + session.consented.size + "\nAudio recording: Off\nUse /voice revoke to stop your own speech processing.",
+        content: "🎙️ **Voice diagnostics**\\nConnection: " + connectionState + "\\nDiscord channel: " + channelCheck + "\\nReceiver: " + (connectionState === "ready" ? "Initialized" : "Unavailable") + "\\nMembers who opted in: " + session.consented.size + "\\nAudio recording: Off",
         flags: MessageFlags.Ephemeral
       });
     }
