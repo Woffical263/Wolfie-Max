@@ -567,6 +567,8 @@ const conversations = new Map();
 const MAX_HISTORY_MESSAGES = 16;
 const autopilotCooldowns = new Map();
 const klipyCooldowns = new Map();
+const recentMessagePatterns = new Map();
+const spamAlertCooldowns = new Map();
 const AUTOPILOT_USER_COOLDOWN_MS = 8000;
 const AUTOPILOT_CHANNEL_COOLDOWN_MS = 5000;
 
@@ -1027,9 +1029,33 @@ client.on(Events.InteractionCreate, async interaction => {
   }
 });
 
+async function detectRepeatedMessageSpam(message) {
+  const settings = getSettings(message.guild.id);
+  if (!settings.modLogChannelId || message.author.bot || !message.content.trim()) return;
+  const normalized = message.content.toLowerCase().replace(/\s+/g, " ").trim().slice(0, 300);
+  if (normalized.length < 8) return;
+  const key = message.guild.id + ":" + message.author.id + ":" + normalized;
+  const now = Date.now();
+  const recent = (recentMessagePatterns.get(key) || []).filter(timestamp => now - timestamp < 15000);
+  recent.push(now);
+  recentMessagePatterns.set(key, recent);
+  if (recentMessagePatterns.size > 5000) {
+    for (const [entryKey, timestamps] of recentMessagePatterns) {
+      if (!timestamps.length || now - timestamps[timestamps.length - 1] > 30000) recentMessagePatterns.delete(entryKey);
+    }
+  }
+  if (recent.length < 4) return;
+  const cooldownKey = message.guild.id + ":" + message.author.id;
+  if (now - (spamAlertCooldowns.get(cooldownKey) || 0) < 120000) return;
+  spamAlertCooldowns.set(cooldownKey, now);
+  await logModerationAction(message.guild,
+    "**Possible repeated-message spam**\nMember: <@" + message.author.id + ">\nChannel: <#" + message.channel.id + ">\nRepeated message count: " + recent.length + " within 15 seconds.\nNo automatic moderation action was taken; staff should review the context.");
+}
+
 client.on(Events.MessageCreate, async message => {
   if (!message.guild || message.author.bot || !message.content.trim()) return;
   const settings = getSettings(message.guild.id);
+  await detectRepeatedMessageSpam(message).catch(error => console.warn("[Wolfie Max] Spam alert check failed:", error.message));
 
   const mentioned = message.mentions.has(client.user);
   const addressedByName = /^(?:hey\s+)?wolfie(?:\s+max)?[,:]?(?:\s|$)/i.test(message.content.trim());
