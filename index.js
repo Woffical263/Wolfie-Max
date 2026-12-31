@@ -283,10 +283,10 @@ async function classifyManagementRequest(guild, prompt) {
   const result = await askAI([
     { role: "system", content: [
       "Classify explicit Discord management requests. Return exactly one JSON object, no markdown.",
-      "Actions: none, create_text_channel, create_voice_channel, create_category, rename_channel, delete_channel, create_role, rename_role, delete_role, assign_role, remove_role, set_channel_role_permission, timeout_member, kick_member, ban_member.",
+      "Actions: none, create_text_channel, create_voice_channel, create_category, rename_channel, move_channel, delete_channel, create_role, rename_role, delete_role, assign_role, remove_role, set_channel_role_permission, timeout_member, kick_member, ban_member.",
       'JSON: {"action":string,"name":string|null,"target":string|null,"parent":string|null,"role":string|null,"permission":string|null,"value":string|null,"duration_minutes":number|null,"reason":string|null}.',
       "Only act on clear requests, not questions or hypotheticals.",
-      "Create channel/category uses name and optional parent. Channel rename/delete uses target. Role create uses name. Role rename/delete uses target and rename also new name.",
+      "Create channel/category uses name and optional parent. Channel rename/delete uses target. Moving a channel uses target for the exact channel name and parent for the exact destination category name; use parent 'none' only when explicitly moving it out of a category. Role create uses name. Role rename/delete uses target and rename also new name.",
       "Channel role permission uses target channel, role name, permission and value allow/deny. Role assignment/removal uses target as an explicit Discord user ID or mention and role as the exact existing role name.",
       "Allowed channel permissions: ViewChannel, SendMessages, ReadMessageHistory, AddReactions, AttachFiles, EmbedLinks, ManageMessages, Connect, Speak, UseVAD.",
       "Never set server-wide role permissions or dangerous permissions such as Administrator, ManageGuild, ManageRoles, ManageChannels, BanMembers, KickMembers.",
@@ -395,6 +395,19 @@ async function processUserRequest(target, guild, userId, prompt, member, current
       if (!member?.permissions?.has(pending.requiredPermission)) return { text: "You don't have permission to confirm that change." };
       const bot = await guild.members.fetchMe();
       if (!bot.permissions.has(pending.requiredPermission)) return { text: "I don't have the required Discord permission." };
+      if (pending.kind === "move_channel") {
+        const channel = await guild.channels.fetch(pending.channelId).catch(() => null);
+        if (!channel) return { text: "That channel no longer exists." };
+        const category = pending.parentId ? await guild.channels.fetch(pending.parentId).catch(() => null) : null;
+        if (pending.parentId && (!category || category.type !== ChannelType.GuildCategory)) return { text: "That destination category no longer exists." };
+        try {
+          await channel.setParent(category?.id ?? null, { lockPermissions: false, reason: "Confirmed through Wolfie Max by " + userId });
+          return { text: "Done — moved **" + channel.name + "** " + (category ? "into **" + category.name + "**." : "out of its category.") };
+        } catch (error) {
+          console.error("[Wolfie Max] Discord channel move failed:", { guildId: guild.id, channelId: channel.id, parentId: category?.id ?? null, code: error.code, status: error.status, message: error.message });
+          return { text: "Discord could not move that channel. Error " + (error.code || error.status || "unknown") + ": " + error.message + ". Check Wolfie's **Manage Channels** permission." };
+        }
+      }
       if (pending.kind === "delete_channel") {
         const channel = await guild.channels.fetch(pending.channelId).catch(() => null);
         if (!channel) return { text: "That channel no longer exists." };
@@ -499,7 +512,7 @@ async function processUserRequest(target, guild, userId, prompt, member, current
   try { plan = await classifyManagementRequest(guild, prompt); }
   catch (error) { console.warn("[Wolfie Max] Management intent check failed:", error.message); }
   let action = plan?.action;
-  const channelActions = ["create_text_channel", "create_voice_channel", "create_category", "rename_channel", "delete_channel"];
+  const channelActions = ["create_text_channel", "create_voice_channel", "create_category", "rename_channel", "move_channel", "delete_channel"];
   const roleActions = ["create_role", "rename_role", "delete_role", "assign_role", "remove_role"];
   const moderationActions = ["timeout_member", "kick_member", "ban_member"];
   const supportedActions = [...channelActions, ...roleActions, ...moderationActions, "set_channel_role_permission"];
@@ -661,6 +674,29 @@ async function processUserRequest(target, guild, userId, prompt, member, current
     const old = channel.name;
     await channel.setName(name, "Requested through Wolfie Max by " + userId);
     return { text: "Done — renamed **" + old + "** to **" + channel.name + "**." };
+  }
+  if (action === "move_channel") {
+    if (![ChannelType.GuildText, ChannelType.GuildVoice].includes(channel.type)) {
+      return { text: "I can move text and voice channels, but not category channels." };
+    }
+    const destination = typeof plan.parent === "string" ? plan.parent.trim() : "";
+    if (!destination) return { text: "Which category should I move **" + channel.name + "** into? Give its exact name, or say **uncategorized** to remove it from its current category." };
+    const removeParent = ["none", "uncategorized", "no category", "outside a category"].includes(destination.toLowerCase());
+    const category = removeParent ? null : findGuildChannel(guild, destination, [ChannelType.GuildCategory]);
+    if (!removeParent && !category) return { text: "I couldn't find the destination category **" + destination + "**. Please use its exact name." };
+    if (category && channel.parentId === category.id) return { text: "**" + channel.name + "** is already in **" + category.name + "**." };
+    if (!category && !channel.parentId) return { text: "**" + channel.name + "** is already uncategorized." };
+    if (getSettings(guild.id).requireConfirmations !== false) {
+      pendingActions.set(key, { kind: "move_channel", channelId: channel.id, parentId: category?.id ?? null, requiredPermission: required, expiresAt: Date.now() + 60000 });
+      return { text: "Confirm: move **" + channel.name + "** " + (category ? "into **" + category.name + "**" : "out of its category") + "? Reply **yes** within 60 seconds, or **no** to cancel. Existing channel permissions will be preserved." };
+    }
+    try {
+      await channel.setParent(category?.id ?? null, { lockPermissions: false, reason: "Requested through Wolfie Max by " + userId });
+      return { text: "Done — moved **" + channel.name + "** " + (category ? "into **" + category.name + "**." : "out of its category.") };
+    } catch (error) {
+      console.error("[Wolfie Max] Discord channel move failed:", { guildId: guild.id, channelId: channel.id, parentId: category?.id ?? null, code: error.code, status: error.status, message: error.message });
+      return { text: "Discord could not move that channel. Error " + (error.code || error.status || "unknown") + ": " + error.message + ". Check Wolfie's **Manage Channels** permission." };
+    }
   }
   if (getSettings(guild.id).requireConfirmations !== false) {
     pendingActions.set(key, { kind: "delete_channel", channelId: channel.id, label: channel.name, requiredPermission: required, expiresAt: Date.now() + 60000 });
