@@ -43,7 +43,8 @@ function loadSettings() {
         autopilotChannelId: typeof settings.autopilotChannelId === "string" ? settings.autopilotChannelId : null,
         autopilotMode: ["quiet", "balanced", "active", "adaptive"].includes(settings.autopilotMode) ? settings.autopilotMode : "balanced",
         responseStyle: ["bot", "natural"].includes(settings.responseStyle) ? settings.responseStyle : "natural",
-        personality: ["friendly", "professional", "funny", "strict"].includes(settings.personality) ? settings.personality : "friendly"
+        personality: ["friendly", "professional", "funny", "strict"].includes(settings.personality) ? settings.personality : "friendly",
+        requireConfirmations: settings.requireConfirmations !== false
       });
     }
   } catch (error) {
@@ -57,7 +58,7 @@ function saveSettings() {
 }
 
 function getSettings(guildId) {
-  if (!guildSettings.has(guildId)) guildSettings.set(guildId, { outputMode: "auto", autopilotChannelId: null, autopilotMode: "balanced", responseStyle: "natural", personality: "friendly" });
+  if (!guildSettings.has(guildId)) guildSettings.set(guildId, { outputMode: "auto", autopilotChannelId: null, autopilotMode: "balanced", responseStyle: "natural", personality: "friendly", requireConfirmations: true });
   return guildSettings.get(guildId);
 }
 
@@ -102,6 +103,10 @@ const commands = [
         { name: "Funny", value: "funny" },
         { name: "Strict", value: "strict" }
       )),
+  new SlashCommandBuilder()
+    .setName("safety")
+    .setDescription("Server owner settings for action confirmations")
+    .addBooleanOption(option => option.setName("confirmations").setDescription("Require confirmation before destructive or sensitive actions").setRequired(true)),
   new SlashCommandBuilder()
     .setName("autopilot")
     .setDescription("Enable or disable Smart Autopilot in a channel")
@@ -292,8 +297,13 @@ async function processUserRequest(target, guild, userId, prompt, member, current
         }
         const reason = "Wolfie Max action confirmed by " + userId + ": " + pending.reason;
         if (pending.kind === "timeout_member") {
-          await targetMember.timeout(pending.durationMs, reason);
-          return { text: "Done — **" + targetMember.user.tag + "** has been timed out for " + pending.durationLabel + "." };
+          try {
+            await targetMember.timeout(pending.durationMs, reason);
+            return { text: "Done — **" + targetMember.user.tag + "** has been timed out for " + pending.durationLabel + "." };
+          } catch (error) {
+            console.error("[Wolfie Max] Discord timeout failed:", { code: error.code, status: error.status, message: error.message });
+            return { text: "Discord rejected the timeout. Error " + (error.code || error.status || "unknown") + ": " + error.message + ". Check that Wolfie has **Moderate Members**, is above the target member's highest role, and that the duration is valid." };
+          }
         }
         if (pending.kind === "kick_member") {
           await targetMember.kick(reason);
@@ -355,13 +365,32 @@ async function processUserRequest(target, guild, userId, prompt, member, current
       if (!targetMember.moderatable) return { text: "I can't time out that member because of role hierarchy or bot permissions." };
       const durationMs = minutes * 60 * 1000;
       const durationLabel = minutes >= 1440 && minutes % 1440 === 0 ? (minutes / 1440) + " day(s)" : minutes >= 60 && minutes % 60 === 0 ? (minutes / 60) + " hour(s)" : minutes + " minute(s)";
-      pendingActions.set(key, { kind: action, memberId: targetMember.id, durationMs, durationLabel, reason, requiredPermission: required, expiresAt: Date.now() + 60000 });
-      return { text: "Confirm timeout: **" + targetMember.user.tag + "** for **" + durationLabel + "**? Reason: " + reason + ". Reply **yes** within 60 seconds, or **no** to cancel. Nothing has changed yet." };
+      if (getSettings(guild.id).requireConfirmations !== false) {
+        pendingActions.set(key, { kind: action, memberId: targetMember.id, durationMs, durationLabel, reason, requiredPermission: required, expiresAt: Date.now() + 60000 });
+        return { text: "Confirm timeout: **" + targetMember.user.tag + "** for **" + durationLabel + "**? Reason: " + reason + ". Reply **yes** within 60 seconds, or **no** to cancel. Nothing has changed yet." };
+      }
+      try {
+        await targetMember.timeout(durationMs, "Wolfie Max action requested by " + userId + ": " + reason);
+        return { text: "Done — **" + targetMember.user.tag + "** has been timed out for " + durationLabel + "." };
+      } catch (error) {
+        console.error("[Wolfie Max] Discord timeout failed:", { guildId: guild.id, targetId: targetMember.id, durationMs, code: error.code, status: error.status, message: error.message });
+        return { text: "Discord rejected the timeout. Error " + (error.code || error.status || "unknown") + ": " + error.message + ". Check that Wolfie has **Moderate Members**, is above the target member's highest role, and that the duration is valid." };
+      }
     }
     if (action === "kick_member" && !targetMember.kickable) return { text: "I can't kick that member because of role hierarchy or bot permissions." };
     if (action === "ban_member" && !targetMember.bannable) return { text: "I can't ban that member because of role hierarchy or bot permissions." };
-    pendingActions.set(key, { kind: action, memberId: targetMember.id, reason, requiredPermission: required, expiresAt: Date.now() + 60000 });
-    return { text: "Confirm **" + action.replace("_member", "") + "** for **" + targetMember.user.tag + "**? Reason: " + reason + ". Reply **yes** within 60 seconds, or **no** to cancel. Nothing has changed yet." };
+    if (getSettings(guild.id).requireConfirmations !== false) {
+      pendingActions.set(key, { kind: action, memberId: targetMember.id, reason, requiredPermission: required, expiresAt: Date.now() + 60000 });
+      return { text: "Confirm **" + action.replace("_member", "") + "** for **" + targetMember.user.tag + "**? Reason: " + reason + ". Reply **yes** within 60 seconds, or **no** to cancel. Nothing has changed yet." };
+    }
+    try {
+      if (action === "kick_member") await targetMember.kick("Wolfie Max action requested by " + userId + ": " + reason);
+      else await targetMember.ban({ reason: "Wolfie Max action requested by " + userId + ": " + reason, deleteMessageSeconds: 0 });
+      return { text: action === "kick_member" ? "Done — **" + targetMember.user.tag + "** was kicked." : "Done — **" + targetMember.user.tag + "** was banned. No message history was deleted." };
+    } catch (error) {
+      console.error("[Wolfie Max] Discord moderation action failed:", { action, guildId: guild.id, targetId: targetMember.id, code: error.code, status: error.status, message: error.message });
+      return { text: "Discord rejected that moderation action. Error " + (error.code || error.status || "unknown") + ": " + error.message };
+    }
   }
 
   if (["create_text_channel", "create_voice_channel", "create_category"].includes(action)) {
@@ -400,8 +429,12 @@ async function processUserRequest(target, guild, userId, prompt, member, current
       await role.setName(name, "Requested through Wolfie Max by " + userId);
       return { text: "Done — renamed **" + old + "** to **" + role.name + "**." };
     }
-    pendingActions.set(key, { kind: "delete_role", roleId: role.id, label: role.name, requiredPermission: required, expiresAt: Date.now() + 60000 });
-    return { text: "Deleting **" + role.name + "** is permanent. Reply **yes** within 60 seconds to confirm, or **no** to cancel. Nothing has been deleted." };
+    if (getSettings(guild.id).requireConfirmations !== false) {
+      pendingActions.set(key, { kind: "delete_role", roleId: role.id, label: role.name, requiredPermission: required, expiresAt: Date.now() + 60000 });
+      return { text: "Deleting **" + role.name + "** is permanent. Reply **yes** within 60 seconds, or **no** to cancel. Nothing has been deleted." };
+    }
+    await role.delete("Requested through Wolfie Max by " + userId);
+    return { text: "Done — deleted the **" + role.name + "** role." };
   }
 
   if (permissionAction) {
@@ -414,8 +447,12 @@ async function processUserRequest(target, guild, userId, prompt, member, current
     if (role.managed || role.position >= bot.roles.highest.position || role.position >= member.roles.highest.position) return { text: "I can't edit that role because it is managed or at/above your or my highest role." };
     const allowed = ["ViewChannel", "SendMessages", "ReadMessageHistory", "AddReactions", "AttachFiles", "EmbedLinks", "ManageMessages", "Connect", "Speak", "UseVAD"];
     if (!allowed.includes(plan.permission) || !["allow", "deny"].includes(plan.value)) return { text: "I can edit supported channel permissions. Tell me the exact permission and whether to allow or deny it." };
-    pendingActions.set(key, { kind: "channel_permission", channelId: channel.id, roleId: role.id, permission: plan.permission, value: plan.value, requiredPermission: required, expiresAt: Date.now() + 60000 });
-    return { text: "Confirm: **" + plan.value + "** **" + plan.permission + "** for **" + role.name + "** in <#" + channel.id + ">? Reply **yes** within 60 seconds, or **no** to cancel. Nothing has changed yet." };
+    if (getSettings(guild.id).requireConfirmations !== false) {
+      pendingActions.set(key, { kind: "channel_permission", channelId: channel.id, roleId: role.id, permission: plan.permission, value: plan.value, requiredPermission: required, expiresAt: Date.now() + 60000 });
+      return { text: "Confirm: **" + plan.value + "** **" + plan.permission + "** for **" + role.name + "** in <#" + channel.id + ">? Reply **yes** within 60 seconds, or **no** to cancel. Nothing has changed yet." };
+    }
+    await channel.permissionOverwrites.edit(role, { [plan.permission]: plan.value === "allow" }, { reason: "Requested through Wolfie Max by " + userId });
+    return { text: "Done — **" + plan.permission + "** is now **" + plan.value + "** for **" + role.name + "** in <#" + channel.id + ">." };
   }
 
   const wanted = plan.target === "this" ? currentChannel?.id : plan.target;
@@ -429,8 +466,12 @@ async function processUserRequest(target, guild, userId, prompt, member, current
     await channel.setName(name, "Requested through Wolfie Max by " + userId);
     return { text: "Done — renamed **" + old + "** to **" + channel.name + "**." };
   }
-  pendingActions.set(key, { kind: "delete_channel", channelId: channel.id, label: channel.name, requiredPermission: required, expiresAt: Date.now() + 60000 });
-  return { text: "Deleting **" + channel.name + "** is permanent. Reply **yes** within 60 seconds to confirm, or **no** to cancel. Nothing has been deleted." };
+  if (getSettings(guild.id).requireConfirmations !== false) {
+    pendingActions.set(key, { kind: "delete_channel", channelId: channel.id, label: channel.name, requiredPermission: required, expiresAt: Date.now() + 60000 });
+    return { text: "Deleting **" + channel.name + "** is permanent. Reply **yes** within 60 seconds, or **no** to cancel. Nothing has been deleted." };
+  }
+  await channel.delete("Requested through Wolfie Max by " + userId);
+  return { text: "Done — deleted **" + channel.name + "**." };
 }
 const conversations = new Map();
 const MAX_HISTORY_MESSAGES = 16;
@@ -523,6 +564,22 @@ async function sendFormattedReply(target, guildId, text) {
 
 client.on(Events.InteractionCreate, async interaction => {
   if (!interaction.isChatInputCommand()) return;
+
+  if (interaction.commandName === "safety") {
+    if (!interaction.guild || interaction.user.id !== interaction.guild.ownerId) {
+      return interaction.reply({ content: "Only the Discord server owner can change this safety setting.", flags: MessageFlags.Ephemeral });
+    }
+    const enabled = interaction.options.getBoolean("confirmations", true);
+    const settings = getSettings(interaction.guildId);
+    settings.requireConfirmations = enabled;
+    saveSettings();
+    return interaction.reply({
+      content: enabled
+        ? "Action confirmations are **enabled**. Wolfie will ask before destructive or sensitive changes."
+        : "Action confirmations are **disabled**. Wolfie will still enforce Discord permissions, bot permissions, and role hierarchy.",
+      flags: MessageFlags.Ephemeral
+    });
+  }
 
   if (interaction.commandName === "settings") {
     if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
