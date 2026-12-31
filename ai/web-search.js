@@ -1,4 +1,5 @@
 const TAVILY_ENDPOINT = "https://api.tavily.com/search";
+const SERPER_ENDPOINT = "https://google.serper.dev/search";
 
 function getWebSearchQuery(prompt) {
   const text = String(prompt || "").trim();
@@ -14,48 +15,109 @@ function getWebSearchQuery(prompt) {
     .slice(0, 400) || text.slice(0, 400);
 }
 
-async function searchWeb(query) {
-  const apiKey = process.env.TAVILY_API_KEY;
-  if (!apiKey) throw new Error("TAVILY_API_KEY is not configured");
+function normalizeResults(items, source) {
+  return (Array.isArray(items) ? items : [])
+    .filter(item => typeof item?.title === "string" &&
+      typeof (item.url || item.link) === "string" &&
+      /^https?:\/\//i.test(item.url || item.link) &&
+      typeof (item.content || item.snippet) === "string")
+    .slice(0, 5)
+    .map(item => ({
+      title: item.title.slice(0, 180),
+      url: (item.url || item.link),
+      content: (item.content || item.snippet).slice(0, 900),
+      source
+    }));
+}
 
+async function fetchJson(url, options, providerName) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15000);
   try {
-    const response = await fetch(TAVILY_ENDPOINT, {
-      method: "POST",
-      headers: {
-        "Authorization": "Bearer " + apiKey,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        query: String(query).slice(0, 400),
-        search_depth: "basic",
-        topic: /\b(news|breaking|today|latest)\b/i.test(query) ? "news" : "general",
-        max_results: 5,
-        include_answer: false,
-        include_raw_content: false,
-        safe_search: true
-      }),
-      signal: controller.signal
-    });
-
+    const response = await fetch(url, { ...options, signal: controller.signal });
     if (!response.ok) {
-      throw new Error("Tavily returned HTTP " + response.status);
+      const error = new Error(providerName + " returned HTTP " + response.status);
+      error.status = response.status;
+      throw error;
     }
-    const data = await response.json();
-    const results = Array.isArray(data.results) ? data.results
-      .filter(item => typeof item.title === "string" && typeof item.url === "string" &&
-        /^https?:\/\//i.test(item.url) && typeof item.content === "string")
-      .slice(0, 5)
-      .map(item => ({
-        title: item.title.slice(0, 180),
-        url: item.url,
-        content: item.content.slice(0, 900)
-      })) : [];
-    return { query: String(query), results };
+    return await response.json();
   } finally {
     clearTimeout(timeout);
   }
+}
+
+async function searchTavily(query) {
+  const apiKey = process.env.TAVILY_API_KEY;
+  if (!apiKey) throw new Error("TAVILY_API_KEY is not configured");
+  const data = await fetchJson(TAVILY_ENDPOINT, {
+    method: "POST",
+    headers: {
+      "Authorization": "Bearer " + apiKey,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      query: String(query).slice(0, 400),
+      search_depth: "basic",
+      topic: /\b(news|breaking|today|latest)\b/i.test(query) ? "news" : "general",
+      max_results: 5,
+      include_answer: false,
+      include_raw_content: false,
+      safe_search: true
+    })
+  }, "Tavily");
+  return normalizeResults(data.results, "Tavily");
+}
+
+async function searchSerper(query) {
+  const apiKey = process.env.SERPER_API_KEY;
+  if (!apiKey) throw new Error("SERPER_API_KEY is not configured");
+  const data = await fetchJson(SERPER_ENDPOINT, {
+    method: "POST",
+    headers: {
+      "X-API-KEY": apiKey,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      q: String(query).slice(0, 400),
+      num: 5,
+      gl: "us",
+      hl: "en"
+    })
+  }, "Serper");
+  return normalizeResults(data.organic, "Serper");
+}
+
+async function searchWeb(query) {
+  const errors = [];
+  if (process.env.TAVILY_API_KEY) {
+    try {
+      const results = await searchTavily(query);
+      if (results.length) return { query: String(query), provider: "Tavily", results };
+      errors.push("Tavily returned no usable results");
+    } catch (error) {
+      errors.push(error.message);
+      console.warn("[Wolfie Max] Tavily search failed; trying Serper backup:", error.message);
+    }
+  } else {
+    errors.push("TAVILY_API_KEY is not configured");
+  }
+
+  if (process.env.SERPER_API_KEY) {
+    try {
+      const results = await searchSerper(query);
+      if (results.length) return { query: String(query), provider: "Serper", results };
+      errors.push("Serper returned no usable results");
+    } catch (error) {
+      errors.push(error.message);
+      console.warn("[Wolfie Max] Serper backup search failed:", error.message);
+    }
+  } else {
+    errors.push("SERPER_API_KEY is not configured");
+  }
+
+  const error = new Error("All web search providers failed: " + errors.join("; "));
+  error.providerErrors = errors;
+  throw error;
 }
 
 module.exports = { getWebSearchQuery, searchWeb };
