@@ -354,10 +354,12 @@ function normalizeRolePermissionPlan(plan, prompt, guild) {
 async function classifyManagementRequest(guild, prompt, currentChannel = null) {
   const channelList = guild.channels.cache
     .filter(channel => [ChannelType.GuildText, ChannelType.GuildVoice, ChannelType.GuildStageVoice, ChannelType.GuildCategory].includes(channel.type))
-    .map(channel => ({ name: channel.name, type: channel.type === ChannelType.GuildCategory ? "category" : channel.type === ChannelType.GuildVoice ? "voice" : "text" }))
+    .map(channel => ({ id: channel.id, mention: "<#" + channel.id + ">", name: channel.name, type: channel.type === ChannelType.GuildCategory ? "category" : channel.type === ChannelType.GuildVoice ? "voice" : "text" }))
     .slice(0, 100);
 
   const roleList = guild.roles.cache.filter(role => role.id !== guild.id).map(role => ({
+    id: role.id,
+    mention: "<@&" + role.id + ">",
     name: role.name,
     position: role.position,
     managed: role.managed
@@ -401,6 +403,7 @@ async function classifyManagementRequest(guild, prompt, currentChannel = null) {
       : step);
   }
   plan = normalizeRolePermissionPlan(plan, prompt, guild);
+  plan = resolveDiscordMentions(plan, prompt, guild, currentChannel);
   return plan;
 }
 
@@ -414,6 +417,55 @@ function findGuildChannel(guild, name, allowedTypes) {
     allowedTypes.includes(channel.type) &&
     (channel.name.toLowerCase() === normalized || channel.id === channelId)
   ) || null;
+}
+
+function findGuildRole(guild, value) {
+  if (!value) return null;
+  const raw = String(value).trim();
+  const mentionId = raw.match(/^<@&(\d{17,20})>$/)?.[1];
+  const roleId = mentionId || raw;
+  const normalized = roleId.replace(/^@/, "").toLowerCase();
+  return guild.roles.cache.find(role => role.id !== guild.id &&
+    (role.id === roleId || role.name.toLowerCase() === normalized)
+  ) || null;
+}
+
+function resolveDiscordMentions(plan, prompt, guild, currentChannel) {
+  if (!plan || typeof plan !== "object") return plan;
+  const source = String(prompt || "");
+  const channels = [...source.matchAll(/<#(\d{17,20})>/g)].map(m => guild.channels.cache.get(m[1])).filter(Boolean);
+  const roles = [...source.matchAll(/<@&(\d{17,20})>/g)].map(m => guild.roles.cache.get(m[1])).filter(r => r && r.id !== guild.id);
+  const users = [...source.matchAll(/<@!?(\d{17,20})>/g)].map(m => m[1]);
+  const resolve = (step, ci = 0, ri = 0) => {
+    if (!step || typeof step !== "object") return step;
+    const next = { ...step };
+    const action = next.action;
+    if (["rename_channel", "edit_channel", "delete_channel", "set_channel_role_permission"].includes(action) && !next.target && channels[ci]) next.target = channels[ci].id;
+    if (action === "move_channel") {
+      if (!next.target && channels[ci]) next.target = channels[ci].id;
+      if (!next.parent && channels[ci + 1]) next.parent = channels[ci + 1].id;
+    }
+    if (["set_role_permission", "set_channel_role_permission", "assign_role", "remove_role"].includes(action) && !next.role && roles[ri]) next.role = roles[ri].id;
+    if (action === "move_role") {
+      if (!next.target && roles[ri]) next.target = roles[ri].id;
+      if (!next.parent && roles[ri + 1]) next.parent = roles[ri + 1].id;
+    }
+    if (["assign_role", "remove_role", "timeout_member", "kick_member", "ban_member"].includes(action) && !next.target && users.length) next.target = users[0];
+    if (next.target === "this" && currentChannel?.id) next.target = currentChannel.id;
+    return next;
+  };
+  if (Array.isArray(plan.steps)) {
+    let ci = 0, ri = 0;
+    plan.steps = plan.steps.map(step => {
+      const result = resolve(step, ci, ri);
+      if (step?.action === "move_channel") ci += 2;
+      else if (["rename_channel", "edit_channel", "delete_channel", "set_channel_role_permission"].includes(step?.action)) ci += 1;
+      if (step?.action === "move_role") ri += 2;
+      else if (["set_role_permission", "set_channel_role_permission", "assign_role", "remove_role"].includes(step?.action)) ri += 1;
+      return result;
+    });
+  }
+  return resolve(plan);
 }
 
 function extractTargetUserId(prompt, classifierTarget) {
@@ -840,7 +892,7 @@ async function processUserRequest(target, guild, userId, prompt, member, current
     if (!targetMember) return { text: "I could not find that member in this server." };
     if (targetMember.id === guild.ownerId || targetMember.id === bot.id) return { text: "I cannot change roles for the server owner or Wolfie Max." };
     const wantedRole = typeof plan.role === "string" ? plan.role.trim() : "";
-    const role = guild.roles.cache.find(r => r.name.toLowerCase() === wantedRole.toLowerCase() || r.id === wantedRole);
+    const role = findGuildRole(guild, wantedRole);
     if (!role) return { text: "I could not find that existing role. Please give me its exact name." };
     if (role.id === guild.id) return { text: "I cannot assign or remove the @everyone role." };
     if (role.managed) return { text: "I cannot assign or remove an integration-managed role." };
@@ -855,7 +907,7 @@ async function processUserRequest(target, guild, userId, prompt, member, current
 
   if (action === "set_role_permission") {
     const wantedRole = typeof plan.role === "string" ? plan.role.trim() : "";
-    const role = guild.roles.cache.find(r => r.name.toLowerCase() === wantedRole.toLowerCase() || r.id === wantedRole);
+    const role = findGuildRole(guild, wantedRole);
     if (!role) return { text: "Which existing role should I update? Please give its exact name." };
     if (role.id === guild.id || role.managed) return { text: "I cannot edit @everyone or an integration-managed role." };
     if (role.comparePositionTo(bot.roles.highest) >= 0) return { text: "That role must be below Wolfie Max's highest role." };
@@ -880,8 +932,8 @@ async function processUserRequest(target, guild, userId, prompt, member, current
   if (action === "move_role") {
     const wanted = typeof plan.target === "string" ? plan.target.trim() : "";
     const referenceName = typeof plan.parent === "string" ? plan.parent.trim() : "";
-    const role = guild.roles.cache.find(r => r.name.toLowerCase() === wanted.toLowerCase() || r.id === wanted);
-    const reference = guild.roles.cache.find(r => r.name.toLowerCase() === referenceName.toLowerCase() || r.id === referenceName);
+    const role = findGuildRole(guild, wanted);
+    const reference = findGuildRole(guild, referenceName);
     if (!role || !reference) return { text: "I couldn't identify both roles. Specify the role to move and the role it should be positioned relative to." };
     if (role.id === guild.id || reference.id === guild.id || role.managed || reference.managed) return { text: "I cannot move @everyone or integration-managed roles." };
     if (role.id === reference.id) return { text: "A role cannot be moved relative to itself." };
@@ -906,7 +958,7 @@ async function processUserRequest(target, guild, userId, prompt, member, current
 
   if (["rename_role", "delete_role"].includes(action)) {
     const wanted = typeof plan.target === "string" ? plan.target.trim() : "";
-    const role = guild.roles.cache.find(r => r.name.toLowerCase() === wanted.toLowerCase() || r.id === wanted);
+    const role = findGuildRole(guild, wanted);
     if (!role) return { text: "I couldn't find that role. Please give me its exact name." };
     if (role.managed || role.position >= bot.roles.highest.position || role.position >= member.roles.highest.position) return { text: "I can't manage that role because it is managed or at/above your or my highest role." };
     if (action === "rename_role") {
@@ -930,7 +982,7 @@ async function processUserRequest(target, guild, userId, prompt, member, current
     const channel = findGuildChannel(guild, wantedChannel, [ChannelType.GuildText, ChannelType.GuildVoice, ChannelType.GuildStageVoice, ChannelType.GuildCategory]);
     if (!channel) return { text: "Which channel should I update? Please give its exact name." };
     const wantedRole = typeof plan.role === "string" ? plan.role.trim() : "";
-    const role = guild.roles.cache.find(r => r.name.toLowerCase() === wantedRole.toLowerCase() || r.id === wantedRole);
+    const role = findGuildRole(guild, wantedRole);
     if (!role) return { text: "Which existing role should this apply to? Please give its exact name." };
     if (role.managed || role.position >= bot.roles.highest.position || role.position >= member.roles.highest.position) return { text: "I can't edit that role because it is managed or at/above your or my highest role." };
     const allowed = ["ViewChannel", "SendMessages", "ReadMessageHistory", "AddReactions", "AttachFiles", "EmbedLinks", "ManageMessages", "Connect", "Speak", "UseVAD"];
