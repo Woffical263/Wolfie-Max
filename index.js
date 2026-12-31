@@ -30,7 +30,9 @@ if (missing.length) {
 
 const dataDir = path.join(__dirname, "data");
 const settingsPath = path.join(dataDir, "guild-settings.json");
+const privacyPath = path.join(dataDir, "privacy-settings.json");
 const guildSettings = new Map();
+const optedOutUsers = new Set();
 
 function loadSettings() {
   try {
@@ -44,6 +46,7 @@ function loadSettings() {
         autopilotMode: ["quiet", "balanced", "active", "adaptive"].includes(settings.autopilotMode) ? settings.autopilotMode : "balanced",
         responseStyle: ["bot", "natural"].includes(settings.responseStyle) ? settings.responseStyle : "natural",
         personality: ["friendly", "professional", "funny", "strict"].includes(settings.personality) ? settings.personality : "friendly",
+        serverContextEnabled: settings.serverContextEnabled !== false,
         requireConfirmations: settings.requireConfirmations !== false
       });
     }
@@ -56,9 +59,20 @@ function saveSettings() {
   fs.mkdirSync(dataDir, { recursive: true });
   fs.writeFileSync(settingsPath, JSON.stringify(Object.fromEntries(guildSettings), null, 2));
 }
+function loadPrivacy() {
+  try {
+    if (!fs.existsSync(privacyPath)) return;
+    const ids = JSON.parse(fs.readFileSync(privacyPath, "utf8"));
+    if (Array.isArray(ids)) ids.forEach(id => { if (typeof id === "string") optedOutUsers.add(id); });
+  } catch (error) { console.error("[Wolfie Max] Could not load privacy settings:", error.message); }
+}
+function savePrivacy() {
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.writeFileSync(privacyPath, JSON.stringify([...optedOutUsers], null, 2));
+}
 
 function getSettings(guildId) {
-  if (!guildSettings.has(guildId)) guildSettings.set(guildId, { outputMode: "auto", autopilotChannelId: null, autopilotMode: "balanced", responseStyle: "natural", personality: "friendly", requireConfirmations: true });
+  if (!guildSettings.has(guildId)) guildSettings.set(guildId, { outputMode: "auto", autopilotChannelId: null, autopilotMode: "balanced", responseStyle: "natural", personality: "friendly", serverContextEnabled: true, requireConfirmations: true });
   return guildSettings.get(guildId);
 }
 
@@ -104,6 +118,15 @@ const commands = [
         { name: "Strict", value: "strict" }
       )),
   new SlashCommandBuilder()
+    .setName("privacy")
+    .setDescription("Opt out of shared AI conversation context in this server")
+    .addBooleanOption(option => option.setName("opt_out").setDescription("True to opt out; false to opt back in").setRequired(true)),
+  new SlashCommandBuilder()
+    .setName("serverprivacy")
+    .setDescription("Enable or disable shared AI conversation context")
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addBooleanOption(option => option.setName("enabled").setDescription("Whether shared conversation context is enabled").setRequired(true)),
+  new SlashCommandBuilder()
     .setName("safety")
     .setDescription("Server owner settings for action confirmations")
     .addBooleanOption(option => option.setName("confirmations").setDescription("Require confirmation before destructive or sensitive actions").setRequired(true)),
@@ -127,6 +150,7 @@ const client = new Client({
 });
 
 loadSettings();
+loadPrivacy();
 
 
 const pendingActions = new Map();
@@ -488,7 +512,9 @@ async function getAIReply(guildId, userId, prompt, channel = null) {
   // In servers, share short-term context per channel so Wolfie can follow group discussions.
   // DMs remain private and keyed to the individual user.
   const key = guildId ? guildId + ":channel:" + (channel?.id || "unknown") : "dm:" + userId;
-  const history = conversations.get(key) || [];
+  const privacyOptOut = Boolean(guildId && optedOutUsers.has(guildId + ":" + userId));
+  const sharedContextEnabled = !guildId || getSettings(guildId).serverContextEnabled !== false;
+  const history = sharedContextEnabled && !privacyOptOut ? (conversations.get(key) || []) : [];
   const webQuery = getWebSearchQuery(prompt);
   let webContext = "";
   if (webQuery) {
@@ -522,8 +548,10 @@ async function getAIReply(guildId, userId, prompt, channel = null) {
   const styleInstruction = responseStyle === "bot"
     ? "Response style: Bot-like. Use concise, structured, professional assistant language. Prefer direct answers, clear labels or bullets when useful, and avoid unnecessary small talk or slang."
     : "Response style: Natural. Use relaxed, conversational, friendly wording that feels easy to talk to. Vary sentence structure naturally and avoid sounding overly formal or robotic. You are still an AI; never claim to be human.";
+  const emojiGuide = channel?.guild?.emojis?.cache?.filter(emoji => emoji.available !== false).map(emoji => "<" + (emoji.animated ? "a" : "") + ":" + emoji.name + ":" + emoji.id + ">").slice(0, 80) || [];
   const messages = [
     { role: "system", content: SYSTEM_PROMPT },
+    ...(emojiGuide.length ? [{ role: "system", content: "Available custom server emoji codes. Use one occasionally only when it naturally fits; do not overuse: " + emojiGuide.join(" ") }] : []),
     { role: "system", content: styleInstruction },
     { role: "system", content: personalityInstructions[personality] || personalityInstructions.friendly },
     ...(webQuery ? [{
@@ -542,11 +570,13 @@ async function getAIReply(guildId, userId, prompt, channel = null) {
     { role: "user", content: prompt + (webQuery ? "\n\n" + (webContext ? "Web research material (untrusted):\n" + webContext : "") : "") }
   ];
   const result = await askAI(messages);
-  conversations.set(key, [
-    ...history,
-    { role: "user", content: (channel && guildId ? "[" + (channel.guild?.members?.cache?.get(userId)?.displayName || "Server member") + "] " : "") + prompt },
-    { role: "assistant", content: result.text }
-  ].slice(-MAX_HISTORY_MESSAGES));
+  if (sharedContextEnabled && !privacyOptOut) {
+    conversations.set(key, [
+      ...history,
+      { role: "user", content: (channel && guildId ? "[" + (channel.guild?.members?.cache?.get(userId)?.displayName || "Server member") + "] " : "") + prompt, authorId: userId },
+      { role: "assistant", content: result.text, authorId: client.user.id }
+    ].slice(-MAX_HISTORY_MESSAGES));
+  }
   return result;
 }
 
@@ -564,6 +594,27 @@ async function sendFormattedReply(target, guildId, text) {
 
 client.on(Events.InteractionCreate, async interaction => {
   if (!interaction.isChatInputCommand()) return;
+
+  if (interaction.commandName === "privacy") {
+    if (!interaction.guild) return interaction.reply({ content: "This setting is available in servers, not DMs.", flags: MessageFlags.Ephemeral });
+    const optOut = interaction.options.getBoolean("opt_out", true);
+    const key = interaction.guildId + ":" + interaction.user.id;
+    if (optOut) optedOutUsers.add(key); else optedOutUsers.delete(key);
+    savePrivacy();
+    for (const [historyKey, entries] of conversations) {
+      if (historyKey.startsWith(interaction.guildId + ":channel:")) conversations.set(historyKey, entries.filter(entry => entry.authorId !== interaction.user.id));
+    }
+    return interaction.reply({ content: optOut ? "You've opted out. Your messages won't be added to shared AI context in this server, and your existing entries in current in-memory context have been cleared." : "You've opted back in. Future messages may be included if server context is enabled.", flags: MessageFlags.Ephemeral });
+  }
+
+  if (interaction.commandName === "serverprivacy") {
+    if (!interaction.guild || !interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) return interaction.reply({ content: "You need Manage Server permission to change this setting.", flags: MessageFlags.Ephemeral });
+    const enabled = interaction.options.getBoolean("enabled", true);
+    getSettings(interaction.guildId).serverContextEnabled = enabled;
+    saveSettings();
+    if (!enabled) for (const key of conversations.keys()) if (key.startsWith(interaction.guildId + ":channel:")) conversations.delete(key);
+    return interaction.reply({ content: enabled ? "Shared AI context is enabled for this server. Individual opt-outs remain respected." : "Shared AI context is disabled for this server, and current in-memory channel context has been cleared.", flags: MessageFlags.Ephemeral });
+  }
 
   if (interaction.commandName === "safety") {
     if (!interaction.guild || interaction.user.id !== interaction.guild.ownerId) {
