@@ -890,7 +890,7 @@ function buildSettingsPanel(guildId, userId, page = "home", memberPermissions = 
     },
     autopilot: {
       title: "Smart Autopilot",
-      body: "Autopilot controls unsolicited replies. In Adaptive mode, Wolfie can also add an occasional context-matched emoji reaction in this channel. Direct mentions and replies to Wolfie can still work in other channels.",
+      body: "Autopilot controls unsolicited replies. In Balanced, Active, and Adaptive modes, Wolfie can also add occasional context-matched emoji reactions in this channel. Direct mentions and replies to Wolfie can still work in other channels.",
       fields: [
         { name: "STATUS", value: settings.autopilotChannelId ? "🟢 On in <#" + settings.autopilotChannelId + ">" : "⚪ Off", inline: false },
         { name: "ACTIVITY LEVEL", value: ({quiet:"Quiet — joins only when clearly useful",balanced:"Balanced — joins useful conversations",active:"Active — joins more often",adaptive:"Adaptive — adjusts to the conversation"}[settings.autopilotMode] || "Balanced"), inline: false },
@@ -1202,7 +1202,7 @@ function chooseAdaptiveReaction(content) {
 
 async function maybeReactAdaptively(message) {
   const settings = getSettings(message.guild.id);
-  if (settings.autopilotMode !== "adaptive" ||
+  if (settings.autopilotMode === "quiet" ||
       settings.autopilotChannelId !== message.channel.id ||
       optedOutUsers.has(message.guild.id + ":" + message.author.id)) return false;
 
