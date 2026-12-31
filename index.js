@@ -640,10 +640,14 @@ async function maybeSendKlipyGif(target, guildId, userId, prompt, response) {
     const items = Array.isArray(payload?.data?.data) ? payload.data.data : [];
     const item = items[0];
     const gifUrl = item?.file?.hd?.gif?.url || item?.file?.md?.gif?.url || item?.file?.gif?.url;
+    if (payload?.result !== true || !item?.slug || !gifUrl) {
+      console.warn("[Wolfie Max] KLIPY returned no usable GIF.");
+      return;
+    }
     const mediaUrl = new URL(gifUrl);
     const allowedMediaHosts = new Set(["static.klipy.com", "static1.klipy.com", "static2.klipy.com"]);
-    if (payload?.result !== true || !item?.slug || !gifUrl || mediaUrl.protocol !== "https:" || !allowedMediaHosts.has(mediaUrl.hostname)) {
-      console.warn("[Wolfie Max] KLIPY returned no usable GIF.");
+    if (mediaUrl.protocol !== "https:" || !allowedMediaHosts.has(mediaUrl.hostname)) {
+      console.warn("[Wolfie Max] KLIPY returned an unexpected media host.");
       return;
     }
 
