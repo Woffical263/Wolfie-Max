@@ -13,7 +13,7 @@ const { Readable } = require("node:stream");
 
 const sessions = new Map();
 const MAX_UTTERANCE_MS = 12000;
-const MIN_AUDIO_BYTES = 12000;
+const MIN_AUDIO_BYTES = 60000;
 
 function makeWav(pcm, sampleRate = 48000, channels = 2, bitDepth = 16) {
   const header = Buffer.alloc(44);
@@ -86,7 +86,7 @@ async function speak(session, text) {
 
 function attachReceiver(session) {
   session.connection.receiver.speaking.on("start", userId => {
-    if (session.closed || !session.consented.has(userId) || userId === session.client.user.id) return;
+    if (session.closed || !session.consented.has(userId) || userId === session.client.user.id || !session.canProcess(userId)) return;
     if (session.activeStreams.has(userId) || session.processing.has(userId)) return;
 
     const opusStream = session.connection.receiver.subscribe(userId, {
@@ -94,12 +94,13 @@ function attachReceiver(session) {
     });
     const decoder = new prism.opus.Decoder({ rate: 48000, channels: 2, frameSize: 960 });
     const chunks = [];
+    let totalBytes = 0;
     session.activeStreams.set(userId, opusStream);
 
     const timeout = setTimeout(() => opusStream.destroy(), MAX_UTTERANCE_MS);
     opusStream.on("error", () => {});
     decoder.on("data", chunk => {
-      if (Buffer.concat(chunks).length < 2 * 1024 * 1024) chunks.push(chunk);
+      if (totalBytes + chunk.length <= 2 * 1024 * 1024) { chunks.push(chunk); totalBytes += chunk.length; }
     });
     decoder.on("error", error => {
       console.warn("[Wolfie Voice] Audio decode failed:", error.message);
@@ -108,7 +109,7 @@ function attachReceiver(session) {
       clearTimeout(timeout);
       session.activeStreams.delete(userId);
       const pcm = Buffer.concat(chunks);
-      if (session.closed || !session.consented.has(userId) || pcm.length < MIN_AUDIO_BYTES) return;
+      if (session.closed || !session.consented.has(userId) || !session.canProcess(userId) || pcm.length < MIN_AUDIO_BYTES) return;
 
       session.processing.add(userId);
       try {
@@ -138,7 +139,7 @@ function attachReceiver(session) {
   });
 }
 
-async function join({ guild, voiceChannel, textChannel, client, onTranscript }) {
+async function join({ guild, voiceChannel, textChannel, client, onTranscript, canProcess = () => true }) {
   if (sessions.has(guild.id)) throw new Error("Wolfie is already connected to a voice channel in this server.");
   if (!process.env.GROQ_API_KEY) throw new Error("Voice chat needs GROQ_API_KEY for speech recognition and speech output.");
 
@@ -160,6 +161,7 @@ async function join({ guild, voiceChannel, textChannel, client, onTranscript }) 
     connection,
     player,
     onTranscript,
+    canProcess,
     consented: new Set(),
     activeStreams: new Map(),
     processing: new Set(),
