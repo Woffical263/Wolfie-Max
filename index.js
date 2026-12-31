@@ -548,6 +548,7 @@ async function processUserRequest(target, guild, userId, prompt, member, current
 const conversations = new Map();
 const MAX_HISTORY_MESSAGES = 16;
 const autopilotCooldowns = new Map();
+const reactionCooldowns = new Map();
 const klipyCooldowns = new Map();
 const recentMessagePatterns = new Map();
 const spamAlertCooldowns = new Map();
@@ -889,7 +890,7 @@ function buildSettingsPanel(guildId, userId, page = "home", memberPermissions = 
     },
     autopilot: {
       title: "Smart Autopilot",
-      body: "Autopilot controls unsolicited replies. Direct mentions and replies to Wolfie can still work in other channels.",
+      body: "Autopilot controls unsolicited replies. In Adaptive mode, Wolfie can also add an occasional context-matched emoji reaction in this channel. Direct mentions and replies to Wolfie can still work in other channels.",
       fields: [
         { name: "STATUS", value: settings.autopilotChannelId ? "🟢 On in <#" + settings.autopilotChannelId + ">" : "⚪ Off", inline: false },
         { name: "ACTIVITY LEVEL", value: ({quiet:"Quiet — joins only when clearly useful",balanced:"Balanced — joins useful conversations",active:"Active — joins more often",adaptive:"Adaptive — adjusts to the conversation"}[settings.autopilotMode] || "Balanced"), inline: false },
@@ -1185,6 +1186,49 @@ client.on(Events.InteractionCreate, async interaction => {
   }
 });
 
+function chooseAdaptiveReaction(content) {
+  const text = String(content || "").toLowerCase();
+  if (!text.trim() || /^\\s*[!/.]/.test(text)) return null;
+  if (/\\b(thank(s| you)|appreciate it|you\\s+rock|much appreciated)\\b/.test(text)) return "💚";
+  if (/\\b(congrats|congratulations|we did it|lets go|let's go|finally|huge win|proud of)\\b/.test(text)) return "🎉";
+  if (/\\b(lol|lmao|lmfao|rofl|that's hilarious|thats hilarious|so funny)\\b/.test(text)) return "😂";
+  if (/\\b(sad|that sucks|sorry to hear|rough day|i'm sorry|im sorry|miss you)\\b/.test(text)) return "💙";
+  if (/\\b(confused|i don't get|i dont get|what does .* mean|how does .* work)\\b/.test(text)) return "🤔";
+  if (/\\b(awesome|amazing|nice work|great job|well done|good idea)\\b/.test(text)) return "🙌";
+  if (/\\b(hello|hey everyone|good morning|good evening)\\b/.test(text)) return "👋";
+  if (text.trim().endsWith("?") && text.trim().length > 12) return "🤔";
+  return null;
+}
+
+async function maybeReactAdaptively(message) {
+  const settings = getSettings(message.guild.id);
+  if (settings.autopilotMode !== "adaptive" ||
+      settings.autopilotChannelId !== message.channel.id ||
+      optedOutUsers.has(message.guild.id + ":" + message.author.id)) return false;
+
+  const reaction = chooseAdaptiveReaction(message.content);
+  if (!reaction) return false;
+
+  const now = Date.now();
+  const channelKey = "channel:" + message.channel.id;
+  const userKey = "user:" + message.guild.id + ":" + message.author.id;
+  if (now - (reactionCooldowns.get(channelKey) || 0) < 18000 ||
+      now - (reactionCooldowns.get(userKey) || 0) < 45000) return false;
+
+  const me = message.guild.members.me;
+  if (!me || !message.channel.permissionsFor(me)?.has(PermissionFlagsBits.AddReactions)) return false;
+
+  try {
+    await message.react(reaction);
+    reactionCooldowns.set(channelKey, now);
+    reactionCooldowns.set(userKey, now);
+    return true;
+  } catch (error) {
+    console.warn("[Wolfie Max] Could not add adaptive reaction:", error.message);
+    return false;
+  }
+}
+
 async function detectRepeatedMessageSpam(message) {
   const settings = getSettings(message.guild.id);
   if (!settings.modLogChannelId || message.author.bot || !message.content.trim()) return;
@@ -1212,6 +1256,7 @@ client.on(Events.MessageCreate, async message => {
   if (!message.guild || message.author.bot || !message.content.trim()) return;
   const settings = getSettings(message.guild.id);
   await detectRepeatedMessageSpam(message).catch(error => console.warn("[Wolfie Max] Spam alert check failed:", error.message));
+  await maybeReactAdaptively(message);
 
   const mentioned = message.mentions.has(client.user);
   const addressedByName = /^(?:hey\s+)?wolfie(?:\s+max)?[,:]?(?:\s|$)/i.test(message.content.trim());
