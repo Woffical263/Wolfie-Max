@@ -153,6 +153,37 @@ function findGuildChannel(guild, name, allowedTypes) {
   ) || null;
 }
 
+function extractTargetUserId(prompt, classifierTarget) {
+  const mention = String(prompt).match(/<@!?(\d{17,20})>/);
+  if (mention) return mention[1];
+  const classified = typeof classifierTarget === "string" ? classifierTarget : "";
+  return classified.match(/\d{17,20}/)?.[0] || null;
+}
+
+function extractDurationMinutes(prompt, classifiedDuration) {
+  const numeric = Number(classifiedDuration);
+  if (Number.isInteger(numeric) && numeric >= 1 && numeric <= 40320) return numeric;
+  const match = String(prompt).toLowerCase().match(/\b(\d+(?:\.\d+)?)\s*(minutes?|mins?|m|hours?|hrs?|h|days?|d)\b/);
+  if (!match) return null;
+  const amount = Number(match[1]);
+  const unit = match[2];
+  const multiplier = /^(?:m|minute|minutes|min|mins)$/.test(unit) ? 1
+    : /^(?:h|hr|hrs|hour|hours)$/.test(unit) ? 60 : 1440;
+  const minutes = amount * multiplier;
+  return Number.isInteger(minutes) && minutes >= 1 && minutes <= 40320 ? minutes : null;
+}
+
+function permissionLabel(permission) {
+  const labels = {
+    [PermissionFlagsBits.ManageRoles]: "Manage Roles",
+    [PermissionFlagsBits.ManageChannels]: "Manage Channels",
+    [PermissionFlagsBits.ModerateMembers]: "Moderate Members",
+    [PermissionFlagsBits.KickMembers]: "Kick Members",
+    [PermissionFlagsBits.BanMembers]: "Ban Members"
+  };
+  return labels[permission] || "the required Discord permission";
+}
+
 async function shouldAutopilotReply(message) {
   const recent = await message.channel.messages.fetch({ limit: 8 });
   const context = [...recent.values()]
@@ -217,7 +248,14 @@ async function processUserRequest(target, guild, userId, prompt, member, current
       if (["timeout_member", "kick_member", "ban_member"].includes(pending.kind)) {
         const targetMember = await guild.members.fetch(pending.memberId).catch(() => null);
         if (!targetMember) return { text: "I couldn't find that server member anymore." };
-        if (targetMember.id === guild.ownerId || targetMember.id === userId || targetMember.id === bot.id || !targetMember.moderatable && pending.kind === "timeout_member" || !targetMember.kickable && pending.kind === "kick_member" || !targetMember.bannable && pending.kind === "ban_member") {
+        if (
+          targetMember.id === guild.ownerId ||
+          targetMember.id === userId ||
+          targetMember.id === bot.id ||
+          (pending.kind === "timeout_member" && !targetMember.moderatable) ||
+          (pending.kind === "kick_member" && !targetMember.kickable) ||
+          (pending.kind === "ban_member" && !targetMember.bannable)
+        ) {
           return { text: "I can't perform that moderation action on this member. Check their role hierarchy and permissions." };
         }
         const reason = "Wolfie Max action confirmed by " + userId + ": " + pending.reason;
@@ -259,21 +297,21 @@ async function processUserRequest(target, guild, userId, prompt, member, current
     : action === "kick_member" ? PermissionFlagsBits.KickMembers
     : action === "ban_member" ? PermissionFlagsBits.BanMembers
     : PermissionFlagsBits.ManageChannels;
-  if (!member?.permissions?.has(required)) return { text: "You need **" + (required === PermissionFlagsBits.ManageRoles ? "Manage Roles" : "Manage Channels") + "** permission to do that." };
+  if (!member?.permissions?.has(required)) return { text: "You need **" + permissionLabel(required) + "** permission to do that." };
   const bot = await guild.members.fetchMe();
-  if (!bot.permissions.has(required)) return { text: "I need **" + (required === PermissionFlagsBits.ManageRoles ? "Manage Roles" : "Manage Channels") + "** permission to do that." };
+  if (!bot.permissions.has(required)) return { text: "I need **" + permissionLabel(required) + "** permission to do that." };
 
   if (moderationActions.includes(action)) {
-    const rawTarget = typeof plan.target === "string" ? plan.target.trim() : "";
-    const targetId = rawTarget.match(/\d{17,20}/)?.[0] || null;
+    // Prefer the actual Discord mention from the user's message over model-generated text.
+    const targetId = extractTargetUserId(prompt, plan.target);
     if (!targetId) return { text: "Please mention the member or provide their exact Discord user ID so I know who you mean." };
     const targetMember = await guild.members.fetch(targetId).catch(() => null);
     if (!targetMember) return { text: "I couldn't find that member in this server." };
     if (targetMember.id === guild.ownerId || targetMember.id === userId || targetMember.id === bot.id) return { text: "I can't apply moderation actions to the server owner, yourself, or Wolfie Max." };
     const reason = typeof plan.reason === "string" && plan.reason.trim() ? plan.reason.trim().slice(0, 400) : "No reason provided";
     if (action === "timeout_member") {
-      const minutes = Number(plan.duration_minutes);
-      if (!Number.isInteger(minutes) || minutes < 1 || minutes > 40320) return { text: "Please specify a timeout duration from 1 minute to 28 days." };
+      const minutes = extractDurationMinutes(prompt, plan.duration_minutes);
+      if (!minutes) return { text: "Please specify a timeout duration from 1 minute to 28 days, such as **10 minutes**, **2 hours**, or **3 days**." };
       if (!targetMember.moderatable) return { text: "I can't time out that member because of role hierarchy or bot permissions." };
       const durationMs = minutes * 60 * 1000;
       const durationLabel = minutes >= 1440 && minutes % 1440 === 0 ? (minutes / 1440) + " day(s)" : minutes >= 60 && minutes % 60 === 0 ? (minutes / 60) + " hour(s)" : minutes + " minute(s)";
