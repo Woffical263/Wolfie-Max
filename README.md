@@ -24,7 +24,7 @@ Never commit your real `.env` file or share API keys and bot tokens.
 - `/ai` chat command.
 - Short-term conversation context shared within each server channel; direct messages remain private per user. This in-memory context resets when the bot restarts.
 - Groq → OpenRouter → Cloudflare provider fallback.
-- Optional live web search through Tavily for requests mentioning web search, lookups, or current information. Search results are summarized with source links.
+- Live web search through Tavily (primary) with Serper (backup) for explicit lookups and current information. If Tavily errors, is unconfigured, rate-limited, or returns no usable results, Wolfie tries Serper. Search results are summarized with source links.
 - Per-server reply formatting: automatic, normal messages, or embeds.
 - Per-server response style: Bot-like (concise and structured) or Natural (relaxed and conversational); defaults to Natural.
 - Per-server personality presets: Friendly, Professional, Funny, or Strict.
@@ -53,7 +53,7 @@ Wolfie Max checks the requesting member's Discord permissions and the bot's perm
 
 ## Web search
 
-Set `TAVILY_API_KEY` in the hosting environment to enable web search. Wolfie searches when a user explicitly asks it to look something up or asks for time-sensitive information. It uses a small set of search-result snippets, treats page content as untrusted input, and includes source links in its answer. Without the key, Wolfie must say that live search is unavailable rather than pretending it searched.
+Set `TAVILY_API_KEY` in the hosting environment for primary web search and `SERPER_API_KEY` for backup search. Serper provides 2,500 free queries at signup with no credit card required, according to its current website; paid credits are optional. Wolfie searches when a user explicitly asks it to look something up or asks for time-sensitive information. If Tavily is unavailable, rate-limited, unconfigured, or returns no usable results, Wolfie automatically tries Serper. It uses a small set of search-result snippets, treats page content as untrusted input, and includes source links in its answer. If both providers fail or are unconfigured, Wolfie reports that live search is temporarily unavailable.
 
 
 ## KLIPY GIF integration
