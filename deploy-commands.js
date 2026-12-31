@@ -22,7 +22,23 @@ const commands = [
         { name: "Automatic", value: "auto" },
         { name: "Normal messages", value: "messages" },
         { name: "Embeds only", value: "embeds" }
+      ))
+    .addStringOption(option => option.setName("style").setDescription("Response style").setRequired(false)
+      .addChoices(
+        { name: "Bot-like", value: "bot" },
+        { name: "Natural", value: "natural" }
+      ))
+    .addStringOption(option => option.setName("personality").setDescription("Wolfie Max's personality").setRequired(false)
+      .addChoices(
+        { name: "Friendly", value: "friendly" },
+        { name: "Professional", value: "professional" },
+        { name: "Funny", value: "funny" },
+        { name: "Strict", value: "strict" }
       )),
+  new SlashCommandBuilder()
+    .setName("safety")
+    .setDescription("Server owner settings for action confirmations")
+    .addBooleanOption(option => option.setName("confirmations").setDescription("Require confirmation before destructive or sensitive actions").setRequired(true)),
   new SlashCommandBuilder()
     .setName("autopilot")
     .setDescription("Enable or disable Smart Autopilot in a channel")
@@ -33,7 +49,8 @@ const commands = [
       .addChoices(
         { name: "Quiet", value: "quiet" },
         { name: "Balanced", value: "balanced" },
-        { name: "Active", value: "active" }
+        { name: "Active", value: "active" },
+        { name: "Adaptive", value: "adaptive" }
       ))
 ].map(command => command.toJSON());
 
