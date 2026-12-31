@@ -119,6 +119,11 @@ function attachReceiver(session) {
 
     const timeout = setTimeout(() => opusStream.destroy(), MAX_UTTERANCE_MS);
     opusStream.on("error", () => {});
+    opusStream.once("close", () => {
+      clearTimeout(timeout);
+      if (!opusStream.readableEnded && !decoder.destroyed) decoder.destroy();
+      session.activeStreams.delete(userId);
+    });
     decoder.on("data", chunk => {
       if (totalBytes + chunk.length <= 2 * 1024 * 1024) { chunks.push(chunk); totalBytes += chunk.length; }
     });
@@ -256,6 +261,8 @@ function pause(guildId) {
   session.activeStreams.clear();
   for (const controller of session.transcriptionControllers.values()) controller.abort();
   session.transcriptionControllers.clear();
+  session.player.stop(true);
+  session.speakingUserId = null;
 }
 
 function getSession(guildId) {
