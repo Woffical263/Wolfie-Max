@@ -17,9 +17,41 @@ const commands = [
     .setName("settings")
     .setDescription("Open the interactive Wolfie Max settings dashboard"),
   new SlashCommandBuilder()
+    .setName("privacy")
+    .setDescription("Opt out of shared AI conversation context in this server")
+    .addBooleanOption(option => option.setName("opt_out").setDescription("True to opt out; false to opt back in").setRequired(true)),
+  new SlashCommandBuilder()
+    .setName("serverprivacy")
+    .setDescription("Enable or disable shared AI conversation context")
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addBooleanOption(option => option.setName("enabled").setDescription("Whether shared conversation context is enabled").setRequired(true)),
+  new SlashCommandBuilder()
     .setName("safety")
     .setDescription("Server owner settings for action confirmations")
     .addBooleanOption(option => option.setName("confirmations").setDescription("Require confirmation before destructive or sensitive actions").setRequired(true)),
+  new SlashCommandBuilder()
+    .setName("personality")
+    .setDescription("Set a custom personality for Wolfie Max in this server")
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addStringOption(option => option.setName("instructions").setDescription("Describe Wolfie's personality, tone, and style (or enter reset)").setRequired(true).setMaxLength(1000)),
+  new SlashCommandBuilder()
+    .setName("memory")
+    .setDescription("Manage persistent facts Wolfie can remember about this server")
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addStringOption(option => option.setName("action").setDescription("What to do with server memory").setRequired(true)
+      .addChoices(
+        { name: "Remember a fact", value: "remember" },
+        { name: "List saved facts", value: "list" },
+        { name: "Forget a fact", value: "forget" }
+      ))
+    .addStringOption(option => option.setName("fact").setDescription("The fact to remember").setRequired(false).setMaxLength(500))
+    .addIntegerOption(option => option.setName("memory_id").setDescription("The ID of the fact to forget").setRequired(false).setMinValue(1)),
+  new SlashCommandBuilder()
+    .setName("modlog")
+    .setDescription("Configure Wolfie Max's moderation action log")
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addBooleanOption(option => option.setName("enabled").setDescription("Enable or disable moderation logs").setRequired(true))
+    .addChannelOption(option => option.setName("channel").setDescription("Text channel for moderation logs").setRequired(false).addChannelTypes(ChannelType.GuildText)),
   new SlashCommandBuilder()
     .setName("voice")
     .setDescription("Talk with Wolfie Max in a voice channel")
@@ -28,6 +60,9 @@ const commands = [
     .addSubcommand(sub => sub.setName("consent").setDescription("Opt in to having your speech processed by Wolfie"))
     .addSubcommand(sub => sub.setName("revoke").setDescription("Stop Wolfie from processing your speech"))
     .addSubcommand(sub => sub.setName("status").setDescription("Check voice connection and consent status")),
+  new SlashCommandBuilder()
+    .setName("status")
+    .setDescription("Show Wolfie Max service configuration and runtime status"),
   new SlashCommandBuilder()
     .setName("autopilot")
     .setDescription("Enable or disable Smart Autopilot in a channel")
