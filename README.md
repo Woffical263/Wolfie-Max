@@ -27,7 +27,9 @@ Never commit your real `.env` file or share API keys and bot tokens.
 - Optional live web search through Tavily for requests mentioning web search, lookups, or current information. Search results are summarized with source links.
 - Per-server reply formatting: automatic, normal messages, or embeds.
 - Per-server response style: Bot-like (concise and structured) or Natural (relaxed and conversational); defaults to Natural.
-- Smart Autopilot with Quiet, Balanced, and Active participation modes.
+- Per-server personality presets: Friendly, Professional, Funny, or Strict.
+- Smart Autopilot with Quiet, Balanced, Active, and Adaptive participation modes.
+- Direct mentions, replies to Wolfie Max, and pending confirmations work in every server text channel, even when Autopilot is disabled.
 - Conversational channel and category creation, renaming, and deletion.
 - Role creation, renaming, deletion, and supported per-channel role permission changes.
 - Member timeout, kick, and ban actions with permission checks, role-hierarchy checks, and explicit confirmation.
@@ -38,8 +40,9 @@ Never commit your real `.env` file or share API keys and bot tokens.
 - **Quiet:** longer cooldowns and only clear questions or requests.
 - **Balanced:** selective participation when Wolfie can add value.
 - **Active:** shorter cooldowns and more conversational participation, without replying to every message.
+- **Adaptive:** considers recent conversation activity, whether someone already answered, and whether an unsolicited reply would interrupt the discussion.
 
-Autopilot must be enabled in a text channel by a member with Manage Server permission. Undirected Autopilot replies are conversation-only and cannot execute server-management actions. Mentions, direct replies, and pending confirmations receive priority.
+Autopilot must be enabled in a text channel by a member with Manage Server permission. Unsolicited Autopilot participation is limited to that channel and is conversation-only; it cannot execute server-management actions. Direct mentions, replies to Wolfie Max, and pending confirmations work in every server text channel and bypass Autopilot cooldowns.
 
 ## Safety
 
