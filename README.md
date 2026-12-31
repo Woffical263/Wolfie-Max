@@ -26,6 +26,7 @@ Never commit your real `.env` file or share API keys and bot tokens.
 - Groq → OpenRouter → Cloudflare provider fallback.
 - Optional live web search through Tavily for requests mentioning web search, lookups, or current information. Search results are summarized with source links.
 - Per-server reply formatting: automatic, normal messages, or embeds.
+- Per-server response style: Bot-like (concise and structured) or Natural (relaxed and conversational); defaults to Natural.
 - Smart Autopilot with Quiet, Balanced, and Active participation modes.
 - Conversational channel and category creation, renaming, and deletion.
 - Role creation, renaming, deletion, and supported per-channel role permission changes.
