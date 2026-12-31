@@ -6,7 +6,8 @@ function getWebSearchQuery(prompt) {
 
   const explicitSearch = /\b(search(?:\s+the)?\s+web|web\s+search|look\s+(?:it\s+)?up|look\s+online|find\s+online|search\s+online|google)\b/i.test(text);
   const freshInfo = /\b(latest|current|today|tonight|right\s+now|this\s+week|recent|newest|breaking|news|weather|forecast|release\s+date|latest\s+version|price\s+today|live\s+score|standings)\b/i.test(text);
-  if (!explicitSearch && !freshInfo) return null;
+  const releaseQuestion = /\b(when\s+(?:did|was|is|will)\b.{0,160}\b(?:come\s+out|release(?:d)?|launch(?:ed)?|available)|when\s+did\b.{0,160}\bcome\s+out|has\b.{0,120}\b(?:come\s+out|released|launched)|is\b.{0,120}\bout\s+yet|what\s+(?:date|day)\b.{0,120}\b(?:released|release|launch|come\s+out))\b/i.test(text);
+  if (!explicitSearch && !freshInfo && !releaseQuestion) return null;
 
   return text
     .replace(/^\s*(?:please\s+)?(?:search(?:\s+the)?\s+web|web\s+search|look\s+(?:it\s+)?up|look\s+online|find\s+online|search\s+online|google)\s*(?:for|about)?\s*/i, "")
