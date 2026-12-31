@@ -267,6 +267,8 @@ const commands = [
   new SlashCommandBuilder()
     .setName("music")
     .setDescription("Play uploaded audio files in Wolfie's voice channel")
+    .addSubcommand(sub => sub.setName("join").setDescription("Join your voice channel for music only"))
+    .addSubcommand(sub => sub.setName("leave").setDescription("Leave voice when using music-only mode"))
     .addSubcommand(sub => sub.setName("play").setDescription("Add an uploaded audio file to the music queue")
       .addAttachmentOption(option => option.setName("file").setDescription("Audio file (MP3, WAV, OGG, M4A, AAC, or FLAC; max 20 MB)").setRequired(true)))
     .addSubcommand(sub => sub.setName("pause").setDescription("Pause the current track"))
@@ -1722,7 +1724,32 @@ client.on(Events.InteractionCreate, async interaction => {
     const action = interaction.options.getSubcommand();
     const member = await interaction.guild.members.fetch(interaction.user.id).catch(() => null);
     const session = voiceChat.getSession(interaction.guildId);
-    if (!session) return interaction.editReply({ content: "Wolfie is not connected to voice. Join a voice channel and run /voice join first." });
+    if (action === "join") {
+      if (session) return interaction.editReply({ content: "Wolfie is already connected to <#" + session.voiceChannel.id + ">." });
+      const voiceChannel = member?.voice?.channel;
+      if (!voiceChannel) return interaction.editReply({ content: "Join a voice channel first, then run /music join." });
+      const permissions = voiceChannel.permissionsFor(interaction.guild.members.me);
+      if (!permissions?.has([PermissionFlagsBits.Connect, PermissionFlagsBits.Speak, PermissionFlagsBits.ViewChannel])) {
+        return interaction.editReply({ content: "Wolfie needs View Channel, Connect, and Speak permissions in that voice channel." });
+      }
+      try {
+        await voiceChat.join({ guild: interaction.guild, voiceChannel, textChannel: interaction.channel, client, onTranscript: async () => null, enableListening: false });
+        return interaction.editReply({ content: "🎵 Joined **" + voiceChannel.name + "** in music-only mode. Use /music play to add an audio upload." });
+      } catch (error) {
+        return interaction.editReply({ content: "I couldn't join voice: " + error.message });
+      }
+    }
+    if (action === "leave") {
+      if (!session) return interaction.editReply({ content: "Wolfie isn't connected to voice." });
+      if (member?.voice?.channelId !== session.voiceChannel.id) return interaction.editReply({ content: "Join the same voice channel as Wolfie first." });
+      if (session.musicOnly) {
+        voiceChat.stop(interaction.guildId);
+        return interaction.editReply({ content: "Wolfie left the music voice channel and cleared playback." });
+      }
+      voiceChat.musicStop(interaction.guildId);
+      return interaction.editReply({ content: "Music stopped. Wolfie remains connected for AI voice chat." });
+    }
+    if (!session) return interaction.editReply({ content: "Wolfie is not connected to voice. Use /music join or /voice join first." });
     if (member?.voice?.channelId !== session.voiceChannel.id) {
       return interaction.editReply({ content: "Join the same voice channel as Wolfie to control music." });
     }
