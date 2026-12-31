@@ -283,11 +283,11 @@ async function classifyManagementRequest(guild, prompt) {
   const result = await askAI([
     { role: "system", content: [
       "Classify explicit Discord management requests. Return exactly one JSON object, no markdown.",
-      "Actions: none, multi_step, create_text_channel, create_voice_channel, create_category, rename_channel, move_channel, delete_channel, create_role, rename_role, delete_role, assign_role, remove_role, set_channel_role_permission, set_role_permission, move_role, timeout_member, kick_member, ban_member.",
-      'JSON: {"action":string,"name":string|null,"target":string|null,"parent":string|null,"role":string|null,"permission":string|null,"value":string|null,"duration_minutes":number|null,"reason":string|null,"steps":[{"action":string,"name":string|null,"target":string|null,"parent":string|null,"role":string|null,"permission":string|null,"value":string|null}]}.',
-      "For a clear request containing multiple server changes, use action multi_step and return 2 to 6 ordered steps. Multi-step plans may contain create_text_channel, create_voice_channel, create_category, rename_channel, move_channel, create_role, rename_role, move_role, and set_role_permission. Never include deletion or moderation in a multi-step plan.",
+      "Actions: none, multi_step, create_text_channel, create_voice_channel, create_category, rename_channel, edit_channel, move_channel, delete_channel, create_role, rename_role, delete_role, assign_role, remove_role, set_channel_role_permission, set_role_permission, move_role, timeout_member, kick_member, ban_member.",
+      'JSON: {"action":string,"name":string|null,"target":string|null,"parent":string|null,"topic":string|null,"slowmode_seconds":number|null,"role":string|null,"permission":string|null,"value":string|null,"duration_minutes":number|null,"reason":string|null,"steps":[{"action":string,"name":string|null,"target":string|null,"parent":string|null,"topic":string|null,"slowmode_seconds":number|null,"role":string|null,"permission":string|null,"value":string|null}]}.',
+      "For a clear request containing multiple server changes, use action multi_step and return 2 to 6 ordered steps. Multi-step plans may contain create_text_channel, create_voice_channel, create_category, rename_channel, edit_channel, move_channel, create_role, rename_role, move_role, and set_role_permission. Never include deletion or moderation in a multi-step plan.",
       "Only act on clear requests, not questions or hypotheticals.",
-      "Create channel/category uses name and optional parent. Channel rename/delete uses target. Moving a channel uses target for the exact channel name and parent for the exact destination category name; use parent 'none' only when explicitly moving it out of a category. Role create uses name. Role rename/delete uses target and rename also new name.",
+      "Create channel/category uses name and optional parent. Channel rename/delete uses target. edit_channel uses target plus any requested name, topic (the Discord channel description), or slowmode_seconds (0 to 21600). Do not invent fields the user did not request. Moving a channel uses target for the exact channel name and parent for the exact destination category name; use parent 'none' only when explicitly moving it out of a category. Role create uses name. Role rename/delete uses target and rename also new name.",
       "Channel role permission uses target channel, role name, permission and value allow/deny. Server role permission uses role as exact existing role name, permission as one supported low-risk permission, and value allow/deny. Moving a role uses target as the role to move, parent as the reference role, and value above or below. Role assignment/removal uses target as an explicit Discord user ID or mention and role as the exact existing role name.",
       "Allowed channel permissions: ViewChannel, SendMessages, ReadMessageHistory, AddReactions, AttachFiles, EmbedLinks, ManageMessages, Connect, Speak, UseVAD.",
       "Never grant Administrator, ManageGuild, ManageRoles, ManageChannels, ManageWebhooks, ManageExpressions, ManageEvents, BanMembers, KickMembers, ModerateMembers, MentionEveryone, or ViewAuditLog. Only use low-risk role permissions: ViewChannel, SendMessages, ReadMessageHistory, AddReactions, AttachFiles, EmbedLinks, Connect, Speak, UseVAD, UseApplicationCommands, CreatePublicThreads, SendMessagesInThreads, UseExternalEmojis, UseExternalStickers.",
@@ -405,6 +405,25 @@ async function processUserRequest(target, guild, userId, prompt, member, current
       if (!member?.permissions?.has(pending.requiredPermission)) return { text: "You don't have permission to confirm that change." };
       const bot = await guild.members.fetchMe();
       if (!bot.permissions.has(pending.requiredPermission)) return { text: "I don't have the required Discord permission." };
+      if (pending.kind === "edit_channel") {
+        const channel = await guild.channels.fetch(pending.channelId).catch(() => null);
+        if (!channel) return { text: "That channel no longer exists." };
+        try {
+          if (pending.name !== null) await channel.setName(pending.name, "Confirmed through Wolfie Max by " + userId);
+          if (pending.topic !== null) await channel.setTopic(pending.topic, "Confirmed through Wolfie Max by " + userId);
+          if (pending.slowmodeSeconds !== null) await channel.setRateLimitPerUser(pending.slowmodeSeconds, "Confirmed through Wolfie Max by " + userId);
+          const fresh = await guild.channels.fetch(channel.id, { force: true });
+          const checks = [];
+          if (pending.name !== null) checks.push(fresh.name === pending.name);
+          if (pending.topic !== null) checks.push(fresh.topic === pending.topic);
+          if (pending.slowmodeSeconds !== null) checks.push(fresh.rateLimitPerUser === pending.slowmodeSeconds);
+          if (checks.some(value => !value)) return { text: "Discord accepted the edit request, but I couldn't verify every updated setting. Please check the channel settings." };
+          return { text: "Verified — updated **" + fresh.name + "**." };
+        } catch (error) {
+          console.error("[Wolfie Max] Channel edit failed:", { guildId: guild.id, channelId: channel.id, code: error.code, status: error.status, message: error.message });
+          return { text: "Discord could not edit that channel. Error " + (error.code || error.status || "unknown") + ": " + error.message + ". Check Wolfie's **Manage Channels** permission." };
+        }
+      }
       if (pending.kind === "move_channel") {
         const channel = await guild.channels.fetch(pending.channelId).catch(() => null);
         if (!channel) return { text: "That channel no longer exists." };
@@ -564,23 +583,23 @@ async function processUserRequest(target, guild, userId, prompt, member, current
     catch (error) { console.warn("[Wolfie Max] Management intent check failed:", error.message); }
   }
   let action = plan?.action;
-  const channelActions = ["create_text_channel", "create_voice_channel", "create_category", "rename_channel", "move_channel", "delete_channel"];
+  const channelActions = ["create_text_channel", "create_voice_channel", "create_category", "rename_channel", "edit_channel", "move_channel", "delete_channel"];
   const roleActions = ["create_role", "rename_role", "delete_role", "assign_role", "remove_role", "set_role_permission", "move_role"];
   const moderationActions = ["timeout_member", "kick_member", "ban_member"];
   const supportedActions = [...channelActions, ...roleActions, ...moderationActions, "set_channel_role_permission"];
   if (action === "multi_step") {
-    const allowed = ["create_text_channel", "create_voice_channel", "create_category", "rename_channel", "move_channel", "create_role", "rename_role", "move_role", "set_role_permission"];
+    const allowed = ["create_text_channel", "create_voice_channel", "create_category", "rename_channel", "edit_channel", "move_channel", "create_role", "rename_role", "move_role", "set_role_permission"];
     const steps = Array.isArray(plan.steps) ? plan.steps : [];
     if (steps.length < 2 || steps.length > 6 || steps.some(step => !step || !allowed.includes(step.action))) return { text: "I couldn't safely build that plan. Multi-step tasks currently support 2 to 6 channel, category, and role setup changes. Deletion and moderation must be requested separately." };
-    const needsChannels = steps.some(step => ["create_text_channel", "create_voice_channel", "create_category", "rename_channel", "move_channel"].includes(step.action));
+    const needsChannels = steps.some(step => ["create_text_channel", "create_voice_channel", "create_category", "rename_channel", "edit_channel", "move_channel"].includes(step.action));
     const needsRoles = steps.some(step => ["create_role", "rename_role", "move_role", "set_role_permission"].includes(step.action));
     if (needsChannels && !member?.permissions?.has(PermissionFlagsBits.ManageChannels)) return { text: "You need **Manage Channels** permission for this plan." };
     if (needsRoles && !member?.permissions?.has(PermissionFlagsBits.ManageRoles)) return { text: "You need **Manage Roles** permission for this plan." };
     const planBot = await guild.members.fetchMe();
     if (needsChannels && !planBot.permissions.has(PermissionFlagsBits.ManageChannels)) return { text: "I need **Manage Channels** permission for this plan." };
     if (needsRoles && !planBot.permissions.has(PermissionFlagsBits.ManageRoles)) return { text: "I need **Manage Roles** permission for this plan." };
-    const labels = { create_text_channel: "Create text channel", create_voice_channel: "Create voice channel", create_category: "Create category", rename_channel: "Rename channel", move_channel: "Move channel", create_role: "Create role", rename_role: "Rename role", move_role: "Reorder role", set_role_permission: "Change role permission" };
-    const preview = steps.map((step, i) => (i + 1) + ". " + labels[step.action] + (step.name ? " **" + String(step.name).slice(0, 100) + "**" : "") + (step.target ? " — " + String(step.target).slice(0, 100) : "") + (step.parent ? " → " + String(step.parent).slice(0, 100) : "") + (step.permission ? " · " + String(step.permission) + " = " + String(step.value) : ""));
+    const labels = { create_text_channel: "Create text channel", create_voice_channel: "Create voice channel", create_category: "Create category", rename_channel: "Rename channel", edit_channel: "Edit channel settings", move_channel: "Move channel", create_role: "Create role", rename_role: "Rename role", move_role: "Reorder role", set_role_permission: "Change role permission" };
+    const preview = steps.map((step, i) => (i + 1) + ". " + labels[step.action] + (step.name ? " **" + String(step.name).slice(0, 100) + "**" : "") + (step.target ? " — " + String(step.target).slice(0, 100) : "") + (step.parent ? " → " + String(step.parent).slice(0, 100) : "") + (step.permission ? " · " + String(step.permission) + " = " + String(step.value) : "") + (step.topic !== undefined && step.topic !== null ? " · topic: " + String(step.topic).slice(0, 80) : "") + (step.slowmode_seconds !== undefined && step.slowmode_seconds !== null ? " · slowmode: " + String(step.slowmode_seconds) + "s" : ""));
     pendingActions.set(key, { kind: "multi_step", steps, expiresAt: Date.now() + 60000 });
     return { text: "Here's the plan I propose:\n" + preview.join("\n") + "\n\nI'll run these in order, checking permissions at each step and stopping if anything fails. Reply **yes** within 60 seconds to approve the whole plan, or **no** to cancel. Nothing has changed yet." };
   }
@@ -806,6 +825,40 @@ async function processUserRequest(target, guild, userId, prompt, member, current
     await channel.setName(name, "Requested through Wolfie Max by " + userId);
     return { text: "Done — renamed **" + old + "** to **" + channel.name + "**.", ok: true };
   }
+  if (action === "edit_channel") {
+    if (channel.type !== ChannelType.GuildText) return { text: "I can currently edit descriptions and slowmode on text channels. Please choose a text channel." };
+    const name = typeof plan.name === "string" && plan.name.trim() ? plan.name.trim() : null;
+    const topic = typeof plan.topic === "string" ? plan.topic : null;
+    const slowmodeSeconds = plan.slowmode_seconds === null || plan.slowmode_seconds === undefined ? null : Number(plan.slowmode_seconds);
+    if (name !== null && name.length > 100) return { text: "Channel names must be 100 characters or fewer." };
+    if (topic !== null && topic.length > 1024) return { text: "A Discord channel description (topic) must be 1,024 characters or fewer." };
+    if (slowmodeSeconds !== null && (!Number.isInteger(slowmodeSeconds) || slowmodeSeconds < 0 || slowmodeSeconds > 21600)) return { text: "Slowmode must be a whole number from 0 to 21,600 seconds." };
+    if (name === null && topic === null && slowmodeSeconds === null) return { text: "What would you like me to change? I can update the channel name, description/topic, or slowmode." };
+    const changes = [];
+    if (name !== null) changes.push("name to **" + name + "**");
+    if (topic !== null) changes.push("description to **" + (topic || "(cleared)") + "**");
+    if (slowmodeSeconds !== null) changes.push("slowmode to **" + slowmodeSeconds + " seconds**");
+    if (!options.skipConfirmation && getSettings(guild.id).requireConfirmations !== false) {
+      pendingActions.set(key, { kind: "edit_channel", channelId: channel.id, name, topic, slowmodeSeconds, requiredPermission: required, expiresAt: Date.now() + 60000 });
+      return { text: "Confirm: update <#" + channel.id + "> " + changes.join(", ") + "? Reply **yes** within 60 seconds. Nothing has changed yet." };
+    }
+    try {
+      if (name !== null) await channel.setName(name, "Requested through Wolfie Max by " + userId);
+      if (topic !== null) await channel.setTopic(topic, "Requested through Wolfie Max by " + userId);
+      if (slowmodeSeconds !== null) await channel.setRateLimitPerUser(slowmodeSeconds, "Requested through Wolfie Max by " + userId);
+      const fresh = await guild.channels.fetch(channel.id, { force: true });
+      const checks = [];
+      if (name !== null) checks.push(fresh.name === name);
+      if (topic !== null) checks.push(fresh.topic === topic);
+      if (slowmodeSeconds !== null) checks.push(fresh.rateLimitPerUser === slowmodeSeconds);
+      if (checks.some(value => !value)) return { text: "Discord accepted the edit request, but I couldn't verify every updated setting. Please check the channel settings." };
+      return { text: "Verified — updated **" + fresh.name + "**.", ok: true };
+    } catch (error) {
+      console.error("[Wolfie Max] Channel edit failed:", { guildId: guild.id, channelId: channel.id, code: error.code, status: error.status, message: error.message });
+      return { text: "Discord could not edit that channel. Error " + (error.code || error.status || "unknown") + ": " + error.message + ". Check Wolfie's **Manage Channels** permission." };
+    }
+  }
+
   if (action === "move_channel") {
     if (![ChannelType.GuildText, ChannelType.GuildVoice].includes(channel.type)) {
       return { text: "I can move text and voice channels, but not category channels." };
