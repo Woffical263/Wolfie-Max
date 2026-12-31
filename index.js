@@ -597,10 +597,14 @@ const KLIPY_API_KEY = process.env.KLIPY_API_KEY || "";
 const KLIPY_BASE_URL = "https://api.klipy.com/api/v1/";
 const KLIPY_CHANNEL_COOLDOWN_MS = 8 * 60 * 1000;
 
+function isExplicitGifRequest(prompt) {
+  return /\b(?:send|show|give|find|get|post|share)\b.{0,40}\b(?:a\s+)?gifs?\b|\b(?:random|another)\s+gifs?\b|\bgifs?\s+(?:please|now)\b/i.test(String(prompt || ""));
+}
+
 function getGifSearchQuery(prompt, response) {
   const userPrompt = String(prompt || "").toLowerCase();
   const combined = (userPrompt + " " + String(response || "")).toLowerCase();
-  if (/\b(random|send|show|give me|another)\b.{0,24}\bgifs?\b|\bgifs?\b.{0,24}\b(random|please|now)\b/.test(userPrompt)) return "random reaction";
+  if (isExplicitGifRequest(userPrompt)) return "random reaction";
   if (/\b(lol|lmao|haha|hahaha|funny|joke|bruh|meme)\b/.test(combined)) return "funny reaction";
   if (/\b(congratulations|congrats|won|winner|success|lets go|let's go|awesome|great job)\b/.test(combined)) return "celebration reaction";
   if (/\b(wow|omg|no way|seriously|surprised|shocked)\b/.test(combined)) return "surprised reaction";
@@ -608,16 +612,19 @@ function getGifSearchQuery(prompt, response) {
   return null;
 }
 
-async function maybeSendKlipyGif(target, guildId, userId, prompt, response) {
-  if (!KLIPY_API_KEY || !guildId || !target?.send) return;
+async function maybeSendKlipyGif(target, guildId, userId, prompt, response, forceExplicit = false) {
+  if (!KLIPY_API_KEY) return { sent: false, reason: "not_configured" };
+  if (!guildId || !target?.send) return { sent: false, reason: "unsupported_target" };
+  const explicitGifRequest = isExplicitGifRequest(prompt);
   const query = getGifSearchQuery(prompt, response);
-  if (!query) return;
-  const explicitGifRequest = /\b(random|send|show|give me|another)\b.{0,24}\bgifs?\b|\bgifs?\b.{0,24}\b(random|please|now)\b/i.test(String(prompt || ""));
-  if (!explicitGifRequest && Math.random() > 0.22) return;
+  if (!query) return { sent: false, reason: "no_match" };
+  if (!forceExplicit && !explicitGifRequest && Math.random() > 0.22) return { sent: false, reason: "not_selected" };
 
   const cooldownKey = guildId + ":" + target.id;
   const now = Date.now();
-  if (now - (klipyCooldowns.get(cooldownKey) || 0) < KLIPY_CHANNEL_COOLDOWN_MS) return;
+  if (!forceExplicit && now - (klipyCooldowns.get(cooldownKey) || 0) < KLIPY_CHANNEL_COOLDOWN_MS) {
+    return { sent: false, reason: "cooldown" };
+  }
 
   try {
     const customerId = require("node:crypto").createHash("sha256")
@@ -638,7 +645,7 @@ async function maybeSendKlipyGif(target, guildId, userId, prompt, response) {
     const responseFromKlipy = await fetch(url, { signal: AbortSignal.timeout(10000) });
     if (!responseFromKlipy.ok) {
       console.warn("[Wolfie Max] KLIPY search returned HTTP " + responseFromKlipy.status + ".");
-      return;
+      return { sent: false, reason: "api_error" };
     }
     const payload = await responseFromKlipy.json();
     const items = Array.isArray(payload?.data?.data) ? payload.data.data : [];
@@ -646,13 +653,13 @@ async function maybeSendKlipyGif(target, guildId, userId, prompt, response) {
     const gifUrl = item?.file?.hd?.gif?.url || item?.file?.md?.gif?.url || item?.file?.gif?.url;
     if (payload?.result !== true || !item?.slug || !gifUrl) {
       console.warn("[Wolfie Max] KLIPY returned no usable GIF.");
-      return;
+      return { sent: false, reason: "no_results" };
     }
     const mediaUrl = new URL(gifUrl);
     const allowedMediaHosts = new Set(["static.klipy.com", "static1.klipy.com", "static2.klipy.com"]);
     if (mediaUrl.protocol !== "https:" || !allowedMediaHosts.has(mediaUrl.hostname)) {
       console.warn("[Wolfie Max] KLIPY returned an unexpected media host.");
-      return;
+      return { sent: false, reason: "invalid_media" };
     }
 
     const embed = new EmbedBuilder()
@@ -671,9 +678,17 @@ async function maybeSendKlipyGif(target, guildId, userId, prompt, response) {
       body: JSON.stringify({ customer_id: customerId, q: query }),
       signal: AbortSignal.timeout(8000)
     }).catch(error => console.warn("[Wolfie Max] KLIPY share registration failed:", error.message));
+    return { sent: true };
   } catch (error) {
     console.warn("[Wolfie Max] KLIPY GIF request failed:", error.message);
+    return { sent: false, reason: "request_failed" };
   }
+}
+
+function getExplicitGifFailureMessage(result) {
+  if (result?.reason === "not_configured") return "I can't send a GIF right now because KLIPY isn't configured on the bot.";
+  if (result?.reason === "cooldown") return "I've just shared a GIF in this channel. Try again in a few minutes.";
+  return "I couldn't fetch a GIF from KLIPY right now. Please try again in a little while.";
 }
 
 client.on(Events.InteractionCreate, async interaction => {
@@ -764,6 +779,16 @@ client.on(Events.InteractionCreate, async interaction => {
 
   await interaction.deferReply();
   try {
+    if (isExplicitGifRequest(prompt)) {
+      const gifTarget = {
+        id: interaction.channelId,
+        send: payload => interaction.editReply(payload)
+      };
+      const gifResult = await maybeSendKlipyGif(gifTarget, interaction.guildId, interaction.user.id, prompt, "", true);
+      if (gifResult.sent) return;
+      return interaction.editReply(getExplicitGifFailureMessage(gifResult));
+    }
+
     const member = interaction.guild ? await interaction.guild.members.fetch(interaction.user.id) : null;
     const result = await processUserRequest(interaction.channel, interaction.guild, interaction.user.id, prompt, member, interaction.channel);
     const mode = interaction.guildId ? getSettings(interaction.guildId).outputMode : "auto";
@@ -841,6 +866,13 @@ client.on(Events.MessageCreate, async message => {
 
     autopilotCooldowns.set(userKey, now);
     autopilotCooldowns.set(channelKey, now);
+
+    if (isExplicitGifRequest(prompt)) {
+      const gifResult = await maybeSendKlipyGif(message.channel, message.guild.id, message.author.id, prompt, "", true);
+      if (!gifResult.sent) await message.reply(getExplicitGifFailureMessage(gifResult));
+      return;
+    }
+
     await message.channel.sendTyping();
 
     let result;
