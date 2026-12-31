@@ -65,9 +65,13 @@ async function createSpeech(text) {
     body: JSON.stringify({
       model: process.env.GROQ_TTS_MODEL || "canopylabs/orpheus-v1-english",
       voice: process.env.GROQ_TTS_VOICE || "austin",
-      input: "[slowly] " + String(text).slice(0, 190),
+      input: String(text).slice(0, 190),
       response_format: "wav",
-      sample_rate: 48000
+      sample_rate: 48000,
+      speed: (() => {
+        const configured = Number(process.env.GROQ_TTS_SPEED || 0.75);
+        return Number.isFinite(configured) ? Math.min(1, Math.max(0.5, configured)) : 0.75;
+      })()
     }),
     signal: AbortSignal.timeout(30000)
   });
