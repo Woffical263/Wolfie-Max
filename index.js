@@ -41,8 +41,9 @@ function loadSettings() {
       guildSettings.set(guildId, {
         outputMode: ["auto", "messages", "embeds"].includes(settings.outputMode) ? settings.outputMode : "auto",
         autopilotChannelId: typeof settings.autopilotChannelId === "string" ? settings.autopilotChannelId : null,
-        autopilotMode: ["quiet", "balanced", "active"].includes(settings.autopilotMode) ? settings.autopilotMode : "balanced",
-        responseStyle: ["bot", "natural"].includes(settings.responseStyle) ? settings.responseStyle : "natural"
+        autopilotMode: ["quiet", "balanced", "active", "adaptive"].includes(settings.autopilotMode) ? settings.autopilotMode : "balanced",
+        responseStyle: ["bot", "natural"].includes(settings.responseStyle) ? settings.responseStyle : "natural",
+        personality: ["friendly", "professional", "funny", "strict"].includes(settings.personality) ? settings.personality : "friendly"
       });
     }
   } catch (error) {
@@ -56,7 +57,7 @@ function saveSettings() {
 }
 
 function getSettings(guildId) {
-  if (!guildSettings.has(guildId)) guildSettings.set(guildId, { outputMode: "auto", autopilotChannelId: null, autopilotMode: "balanced", responseStyle: "natural" });
+  if (!guildSettings.has(guildId)) guildSettings.set(guildId, { outputMode: "auto", autopilotChannelId: null, autopilotMode: "balanced", responseStyle: "natural", personality: "friendly" });
   return guildSettings.get(guildId);
 }
 
@@ -93,6 +94,13 @@ const commands = [
       .addChoices(
         { name: "Bot-like", value: "bot" },
         { name: "Natural", value: "natural" }
+      ))
+    .addStringOption(option => option.setName("personality").setDescription("Wolfie Max's personality in this server").setRequired(false)
+      .addChoices(
+        { name: "Friendly", value: "friendly" },
+        { name: "Professional", value: "professional" },
+        { name: "Funny", value: "funny" },
+        { name: "Strict", value: "strict" }
       )),
   new SlashCommandBuilder()
     .setName("autopilot")
@@ -104,7 +112,8 @@ const commands = [
       .addChoices(
         { name: "Quiet", value: "quiet" },
         { name: "Balanced", value: "balanced" },
-        { name: "Active", value: "active" }
+        { name: "Active", value: "active" },
+        { name: "Adaptive", value: "adaptive" }
       ))
 ].map(command => command.toJSON());
 
@@ -222,7 +231,9 @@ async function shouldAutopilotReply(message) {
         "Reply when a person asks a question, requests help, shares something that naturally invites a useful response, or is clearly trying to start a conversation.",
         "Do not reply to every message. Skip brief acknowledgements, reactions, greetings that don't invite conversation, spam, repeated messages, bot commands, advertisements, arguments where an AI reply would add no value, or messages clearly addressed to another person.",
         "Use the recent conversation to understand whether Wolfie Max would add value. When uncertain, choose false.",
-        "Activity mode: " + getSettings(message.guild.id).autopilotMode + ". Quiet means only clear direct questions or requests. Balanced means join when useful. Active means join more conversational openings, but still do not reply to every message."
+        "Consider whether another member has already answered, whether the same point has already been made, whether messages are arriving rapidly, and whether an AI response would interrupt a person-to-person exchange.",
+        "If the latest message is a fragment, interpret it with recent context. Do not reply just because a message contains a question mark.",
+        "Activity mode: " + getSettings(message.guild.id).autopilotMode + ". Quiet means only clear direct questions or requests. Balanced means join when useful. Active means join more conversational openings, but still do not reply to every message. Adaptive means stay quiet during active person-to-person exchanges unless asked, but join stalled conversations when a useful response is likely."
       ].join(" ")
     },
     {
@@ -460,12 +471,20 @@ async function getAIReply(guildId, userId, prompt, channel = null) {
   }
 
   const responseStyle = guildId ? getSettings(guildId).responseStyle : "natural";
+  const personality = guildId ? getSettings(guildId).personality : "friendly";
+  const personalityInstructions = {
+    friendly: "Personality: Friendly. Be welcoming, patient, encouraging, and approachable without being overly familiar.",
+    professional: "Personality: Professional. Be composed, precise, respectful, and focused. Avoid slang and unnecessary jokes.",
+    funny: "Personality: Funny. Use light, situational humor when it fits. Never force jokes, mock users, or let humor obscure important information.",
+    strict: "Personality: Strict. Be firm, direct, consistent, and rule-focused while remaining respectful. Do not be insulting or hostile."
+  };
   const styleInstruction = responseStyle === "bot"
     ? "Response style: Bot-like. Use concise, structured, professional assistant language. Prefer direct answers, clear labels or bullets when useful, and avoid unnecessary small talk or slang."
     : "Response style: Natural. Use relaxed, conversational, friendly wording that feels easy to talk to. Vary sentence structure naturally and avoid sounding overly formal or robotic. You are still an AI; never claim to be human.";
   const messages = [
     { role: "system", content: SYSTEM_PROMPT },
     { role: "system", content: styleInstruction },
+    { role: "system", content: personalityInstructions[personality] || personalityInstructions.friendly },
     ...(webQuery ? [{
       role: "system",
       content: [
@@ -511,15 +530,19 @@ client.on(Events.InteractionCreate, async interaction => {
     }
     const mode = interaction.options.getString("mode", true);
     const style = interaction.options.getString("style");
+    const personality = interaction.options.getString("personality");
     const settings = getSettings(interaction.guildId);
     settings.outputMode = mode;
     if (style) settings.responseStyle = style;
+    if (personality) settings.personality = personality;
     saveSettings();
     const labels = { auto: "Automatic", messages: "Normal messages", embeds: "Embeds only" };
     const styleLabels = { bot: "Bot-like", natural: "Natural" };
+    const personalityLabels = { friendly: "Friendly", professional: "Professional", funny: "Funny", strict: "Strict" };
     return interaction.reply({
       content: "Wolfie Max reply mode is **" + labels[mode] + "**." +
-        (style ? " Response style is now **" + styleLabels[style] + "**." : " Response style remains **" + styleLabels[settings.responseStyle] + "**."),
+        " Response style: **" + styleLabels[settings.responseStyle] + "**." +
+        " Personality: **" + personalityLabels[settings.personality] + "**.",
       flags: MessageFlags.Ephemeral
     });
   }
