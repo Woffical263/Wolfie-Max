@@ -194,7 +194,7 @@ async function musicPlay(guildId, attachment, requester) {
   if (music.queue.length + (music.current ? 1 : 0) >= 20) throw new Error("Queue limit reached (20 tracks).");
   music.queue.push(track);
   const position = music.queue.length + (music.current ? 1 : 0);
-  if (!music.current && !music.pausedForSpeech && !music.paused) playNextMusic(session);
+  if (!music.current && !music.pausedForSpeech && !music.paused && !session.speakingUserId) playNextMusic(session);
   return { title: track.title, position };
 }
 function musicPause(guildId) {
@@ -254,6 +254,7 @@ async function speak(session, text, userId) {
         session.player.play(resource);
       });
     }
+    if (session.music && !session.music.current) playNextMusic(session);
   }).catch(error => console.warn("[Wolfie Voice] Speech playback failed:", error.message));
   await session.speechQueue;
   return !session.closed;
