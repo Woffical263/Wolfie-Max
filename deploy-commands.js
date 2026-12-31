@@ -21,6 +21,14 @@ const commands = [
     .setDescription("Server owner settings for action confirmations")
     .addBooleanOption(option => option.setName("confirmations").setDescription("Require confirmation before destructive or sensitive actions").setRequired(true)),
   new SlashCommandBuilder()
+    .setName("voice")
+    .setDescription("Talk with Wolfie Max in a voice channel")
+    .addSubcommand(sub => sub.setName("join").setDescription("Invite Wolfie to your current voice channel"))
+    .addSubcommand(sub => sub.setName("leave").setDescription("Disconnect Wolfie from voice"))
+    .addSubcommand(sub => sub.setName("consent").setDescription("Opt in to having your speech processed by Wolfie"))
+    .addSubcommand(sub => sub.setName("revoke").setDescription("Stop Wolfie from processing your speech"))
+    .addSubcommand(sub => sub.setName("status").setDescription("Check voice connection and consent status")),
+  new SlashCommandBuilder()
     .setName("autopilot")
     .setDescription("Enable or disable Smart Autopilot in a channel")
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
