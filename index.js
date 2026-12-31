@@ -578,7 +578,50 @@ async function getAIReply(guildId, userId, prompt, channel = null) {
   return result;
 }
 
+function formatDiscordTables(text) {
+  const lines = String(text || "").split(/\r?\n/);
+  const output = [];
+
+  function cells(line) {
+    return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(cell => cell.trim());
+  }
+  function isTableSeparator(line) {
+    const values = cells(line);
+    return values.length > 1 && values.every(value => /^:?-{3,}:?$/.test(value));
+  }
+
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].includes("|") && i + 1 < lines.length && isTableSeparator(lines[i + 1])) {
+      const headers = cells(lines[i]);
+      const rows = [];
+      i += 2;
+      while (i < lines.length && lines[i].includes("|") && lines[i].trim()) {
+        const values = cells(lines[i]);
+        if (values.length > 1 && !isTableSeparator(lines[i])) rows.push(values);
+        i++;
+      }
+      i--;
+
+      for (const row of rows) {
+        const title = [row[0], row[1]].filter(Boolean).join(" — ");
+        if (title) output.push("**" + title + "**");
+        for (let j = 2; j < row.length; j++) {
+          if (!row[j]) continue;
+          const label = headers[j] || "Details";
+          output.push("• **" + label + ":** " + row[j]);
+        }
+        output.push("");
+      }
+      continue;
+    }
+    output.push(lines[i]);
+  }
+
+  return output.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
 async function sendFormattedReply(target, guildId, text) {
+  text = formatDiscordTables(text);
   const mode = guildId ? getSettings(guildId).outputMode : "auto";
   const chunks = splitMessage(text, mode === "embeds" ? 4000 : 1900);
   for (const chunk of chunks) {
@@ -789,7 +832,8 @@ client.on(Events.InteractionCreate, async interaction => {
     const member = interaction.guild ? await interaction.guild.members.fetch(interaction.user.id) : null;
     const result = await processUserRequest(interaction.channel, interaction.guild, interaction.user.id, prompt, member, interaction.channel);
     const mode = interaction.guildId ? getSettings(interaction.guildId).outputMode : "auto";
-    const chunks = splitMessage(result.text, mode === "embeds" ? 4000 : 1900);
+    const formattedText = formatDiscordTables(result.text);
+    const chunks = splitMessage(formattedText, mode === "embeds" ? 4000 : 1900);
     if (mode === "embeds") {
       await interaction.editReply({ embeds: [new EmbedBuilder().setColor(0x3498db).setDescription(chunks[0] || "No response.")] });
       for (const chunk of chunks.slice(1)) await interaction.followUp({ embeds: [new EmbedBuilder().setColor(0x3498db).setDescription(chunk)] });
