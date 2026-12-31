@@ -522,19 +522,16 @@ async function getAIReply(guildId, userId, prompt, channel = null) {
     console.log("[Wolfie Max] Web search triggered:", webQuery);
     try {
       const search = await searchWeb(webQuery);
-      console.log("[Wolfie Max] Web search completed with " + search.results.length + " result(s).");
+      console.log("[Wolfie Max] Web search completed with " + search.results.length + " result(s) via " + search.provider + ".");
       if (!search.results.length) {
-        return { text: "I searched the web for **" + webQuery + "**, but Tavily returned no useful results. Try rephrasing the question." };
+        return { text: "I searched the web for **" + webQuery + "**, but neither configured search provider returned useful results. Try rephrasing the question." };
       }
       webContext = "Web search query: " + search.query + "\n" + search.results.map((item, index) =>
         (index + 1) + ". " + item.title + "\nURL: " + item.url + "\nSnippet: " + item.content
       ).join("\n\n");
     } catch (error) {
       console.warn("[Wolfie Max] Web search failed:", error.message);
-      return { text: "I couldn't complete a live web search. " +
-        (error.message === "TAVILY_API_KEY is not configured"
-          ? "The Tavily API key is missing from the hosting environment. Add TAVILY_API_KEY in Silly Development's environment variables, then restart Wolfie Max."
-          : "The search service returned an error (" + error.message + "). Please check the Tavily key and service status, then try again.") };
+      return { text: "I couldn't complete a live web search because both configured search providers are unavailable. Please try again later." };
     }
   }
 
