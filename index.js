@@ -18,6 +18,7 @@ const {
 } = require("discord.js");
 const { askAI } = require("./ai/manager");
 const { SYSTEM_PROMPT } = require("./ai/prompts");
+const voiceChat = require("./ai/voice");
 const { getWebSearchQuery, searchWeb } = require("./ai/web-search");
 
 console.log("[Wolfie Max] Dependencies loaded.");
@@ -166,6 +167,14 @@ const commands = [
     .addBooleanOption(option => option.setName("enabled").setDescription("Enable or disable moderation logs").setRequired(true))
     .addChannelOption(option => option.setName("channel").setDescription("Text channel for moderation logs").setRequired(false).addChannelTypes(ChannelType.GuildText)),
   new SlashCommandBuilder()
+    .setName("voice")
+    .setDescription("Talk with Wolfie Max in a voice channel")
+    .addSubcommand(sub => sub.setName("join").setDescription("Invite Wolfie to your current voice channel"))
+    .addSubcommand(sub => sub.setName("leave").setDescription("Disconnect Wolfie from voice"))
+    .addSubcommand(sub => sub.setName("consent").setDescription("Opt in to having your speech processed by Wolfie"))
+    .addSubcommand(sub => sub.setName("revoke").setDescription("Stop Wolfie from processing your speech"))
+    .addSubcommand(sub => sub.setName("status").setDescription("Check voice connection and consent status")),
+  new SlashCommandBuilder()
     .setName("status")
     .setDescription("Show Wolfie Max service configuration and runtime status"),
   new SlashCommandBuilder()
@@ -184,7 +193,7 @@ const commands = [
 ].map(command => command.toJSON());
 
 const client = new Client({
-  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent]
+  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent, GatewayIntentBits.GuildVoiceStates]
 });
 
 loadSettings();
@@ -964,6 +973,34 @@ function buildSettingsPanel(guildId, userId, page = "home", memberPermissions = 
 
   return { embeds: [embed], components: rows };
 }
+async function handleVoiceTranscript({ guild, userId, displayName, transcript }) {
+  const settings = getSettings(guild.id);
+  if (settings.serverContextEnabled === false) return null;
+  const safeTranscript = String(transcript || "").trim().slice(0, 1200);
+  if (!safeTranscript) return null;
+  const personalityInstructions = {
+    friendly: "Be welcoming, patient, encouraging, and approachable.",
+    professional: "Be composed, precise, respectful, and focused.",
+    funny: "Use light, situational humor when it fits; do not force jokes.",
+    strict: "Be firm, direct, consistent, and respectful."
+  };
+  const styleInstruction = settings.responseStyle === "bot"
+    ? "Speak concisely and clearly, like a helpful assistant."
+    : "Speak naturally and conversationally, without sounding robotic.";
+  const messages = [
+    { role: "system", content: SYSTEM_PROMPT },
+    { role: "system", content: "You are speaking aloud in a live Discord voice conversation. Keep replies short, natural, and easy to understand when spoken. Do not use Markdown, lists, tables, URLs, or stage directions. Usually answer in one to three sentences." },
+    { role: "system", content: styleInstruction },
+    { role: "system", content: "Personality: " + (personalityInstructions[settings.personality] || personalityInstructions.friendly) },
+    ...(settings.customPersonality ? [{ role: "system", content: "Additional server personality preferences: " + settings.customPersonality }] : []),
+    { role: "user", content: "[" + displayName + " said in voice chat]: " + safeTranscript }
+  ];
+  const result = await askAI(messages);
+  return String(result.text || "").replace(/[*_#>|]/g, "").replace(/https?:\/\/\S+/g, "").trim().slice(0, 650);
+}
+
+client.on(Events.VoiceStateUpdate, (oldState, newState) => voiceChat.handleVoiceStateUpdate(oldState, newState));
+
 client.on(Events.InteractionCreate, async interaction => {
   if (interaction.isButton() && interaction.customId.startsWith("wolfsettings:")) {
     const parts = interaction.customId.split(":");
@@ -1007,6 +1044,75 @@ client.on(Events.InteractionCreate, async interaction => {
     return interaction.reply({content:"That settings action is unavailable.",flags:MessageFlags.Ephemeral});
   }
   if (!interaction.isChatInputCommand()) return;
+
+  if (interaction.commandName === "voice") {
+    if (!interaction.guild) return interaction.reply({ content: "Voice chat is available in servers only.", flags: MessageFlags.Ephemeral });
+    const action = interaction.options.getSubcommand();
+    const member = await interaction.guild.members.fetch(interaction.user.id).catch(() => null);
+    const session = voiceChat.getSession(interaction.guildId);
+
+    if (action === "join") {
+      const voiceChannel = member?.voice?.channel;
+      if (!voiceChannel) return interaction.reply({ content: "Join a voice channel first, then run /voice join.", flags: MessageFlags.Ephemeral });
+      if (session) return interaction.reply({ content: "Wolfie is already connected to <#" + session.voiceChannel.id + ">.", flags: MessageFlags.Ephemeral });
+      const botMember = interaction.guild.members.me;
+      const permissions = voiceChannel.permissionsFor(botMember);
+      if (!permissions?.has([PermissionFlagsBits.Connect, PermissionFlagsBits.Speak, PermissionFlagsBits.ViewChannel])) {
+        return interaction.reply({ content: "Wolfie needs View Channel, Connect, and Speak permissions in that voice channel.", flags: MessageFlags.Ephemeral });
+      }
+      try {
+        await voiceChat.join({ guild: interaction.guild, voiceChannel, textChannel: interaction.channel, client, onTranscript: handleVoiceTranscript });
+        if (interaction.channel?.isTextBased() && interaction.channel.send) {
+          await interaction.channel.send({
+            embeds: [new EmbedBuilder()
+              .setColor(0x5865f2)
+              .setTitle("🎙️ Wolfie Max joined voice")
+              .setDescription("Listening is OFF by default. Each person must use /voice consent while in this voice channel before Wolfie processes their speech.\n\nSpeech from consenting members is sent to Groq for transcription and Wolfie's AI providers for a reply. Audio and transcripts are not saved by this voice feature. Use /voice revoke to opt out or /voice leave to disconnect.")
+              .setFooter({ text: "Voice privacy • Consent required • No audio recordings saved" })]
+          }).catch(error => console.warn("[Wolfie Voice] Could not post voice notice:", error.message));
+        }
+        return interaction.reply({ content: "I'm in **" + voiceChannel.name + "**. Listening is off until each participant explicitly uses /voice consent.", flags: MessageFlags.Ephemeral });
+      } catch (error) {
+        return interaction.reply({ content: "I couldn't join voice: " + error.message, flags: MessageFlags.Ephemeral });
+      }
+    }
+
+    if (action === "leave") {
+      if (!session) return interaction.reply({ content: "I'm not connected to voice in this server.", flags: MessageFlags.Ephemeral });
+      voiceChat.stop(interaction.guildId);
+      if (session.textChannel?.isTextBased() && session.textChannel.send) {
+        await session.textChannel.send("🐺 Wolfie has left the voice channel. Voice processing has stopped.").catch(() => {});
+      }
+      return interaction.reply({ content: "Disconnected from voice. All voice consent for this session has been cleared.", flags: MessageFlags.Ephemeral });
+    }
+
+    if (action === "status") {
+      if (!session) return interaction.reply({ content: "Voice chat is currently off in this server.", flags: MessageFlags.Ephemeral });
+      return interaction.reply({
+        content: "🎙️ Connected to <#" + session.voiceChannel.id + ">.\nMembers who opted in: " + session.consented.size + "\nAudio recording: Off\nUse /voice revoke to stop your own speech processing.",
+        flags: MessageFlags.Ephemeral
+      });
+    }
+
+    if (!session) return interaction.reply({ content: "Wolfie is not connected to voice. Use /voice join first.", flags: MessageFlags.Ephemeral });
+    if (member?.voice?.channelId !== session.voiceChannel.id) {
+      return interaction.reply({ content: "Join the same voice channel as Wolfie before changing your voice consent.", flags: MessageFlags.Ephemeral });
+    }
+
+    if (action === "consent") {
+      try {
+        voiceChat.setConsent(interaction.guildId, interaction.user.id, true);
+        return interaction.reply({ content: "You've opted in. Wolfie can now process your speech while you're in this voice channel. Use /voice revoke at any time to stop.", flags: MessageFlags.Ephemeral });
+      } catch (error) {
+        return interaction.reply({ content: error.message, flags: MessageFlags.Ephemeral });
+      }
+    }
+
+    if (action === "revoke") {
+      voiceChat.setConsent(interaction.guildId, interaction.user.id, false);
+      return interaction.reply({ content: "Your voice consent has been revoked. Wolfie will stop processing your speech.", flags: MessageFlags.Ephemeral });
+    }
+  }
 
   if (interaction.commandName === "status") {
     const configured = [
