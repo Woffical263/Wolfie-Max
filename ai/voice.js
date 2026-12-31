@@ -66,6 +66,8 @@ async function createSpeech(text) {
       model: process.env.GROQ_TTS_MODEL || "canopylabs/orpheus-v1-english",
       voice: process.env.GROQ_TTS_VOICE || "austin",
       input: String(text).slice(0, 200),
+      // Slightly slower delivery; supported speech endpoint speed range is 0.5–5.
+      speed: 0.8,
       response_format: "wav",
       sample_rate: 48000
     }),
@@ -78,28 +80,66 @@ async function createSpeech(text) {
   return Buffer.from(await response.arrayBuffer());
 }
 
+function splitSpeech(text) {
+  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  if (!clean) return [];
+  const sentences = clean.match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [clean];
+  const chunks = [];
+  let current = "";
+  for (const sentence of sentences) {
+    const part = sentence.trim();
+    if (!part) continue;
+    if ((current + " " + part).trim().length <= 190) {
+      current = (current + " " + part).trim();
+      continue;
+    }
+    if (current) chunks.push(current);
+    current = "";
+    let remaining = part;
+    while (remaining.length > 190) {
+      const splitAt = remaining.lastIndexOf(" ", 190);
+      const cut = splitAt > 40 ? splitAt : 190;
+      chunks.push(remaining.slice(0, cut).trim());
+      remaining = remaining.slice(cut).trim();
+    }
+    current = remaining;
+  }
+  if (current) chunks.push(current);
+  return chunks;
+}
+
 async function speak(session, text, userId) {
   if (!text || session.closed) return false;
+  const chunks = splitSpeech(text);
+  if (!chunks.length) return false;
   session.speechQueue = session.speechQueue.then(async () => {
-    if (session.closed || !session.consented.has(userId)) return;
-    const audio = await createSpeech(text);
-    if (session.closed || !session.consented.has(userId)) return;
-    const resource = createAudioResource(Readable.from([audio]), { inputType: StreamType.Arbitrary });
-    await new Promise(resolve => {
-      const timer = setTimeout(resolve, 60000);
-      session.player.once(AudioPlayerStatus.Idle, () => {
-        clearTimeout(timer);
-        if (session.speakingUserId === userId) session.speakingUserId = null;
-        resolve();
+    for (const chunk of chunks) {
+      if (session.closed || !session.consented.has(userId)) return;
+      const audio = await createSpeech(chunk);
+      if (session.closed || !session.consented.has(userId)) return;
+      const resource = createAudioResource(Readable.from([audio]), { inputType: StreamType.Arbitrary });
+      await new Promise(resolve => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          session.player.removeListener(AudioPlayerStatus.Idle, finish);
+          session.player.removeListener("error", onError);
+          if (session.speakingUserId === userId) session.speakingUserId = null;
+          resolve();
+        };
+        const onError = error => {
+          console.warn("[Wolfie Voice] Audio player error:", error.message);
+          finish();
+        };
+        const timer = setTimeout(finish, 60000);
+        session.player.once(AudioPlayerStatus.Idle, finish);
+        session.player.once("error", onError);
+        session.speakingUserId = userId;
+        session.player.play(resource);
       });
-      session.player.once("error", () => {
-        clearTimeout(timer);
-        if (session.speakingUserId === userId) session.speakingUserId = null;
-        resolve();
-      });
-      session.speakingUserId = userId;
-      session.player.play(resource);
-    });
+    }
   }).catch(error => console.warn("[Wolfie Voice] Speech playback failed:", error.message));
   await session.speechQueue;
   return !session.closed;
