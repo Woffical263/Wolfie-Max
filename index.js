@@ -570,20 +570,6 @@ async function getAIReply(guildId, userId, prompt, channel = null) {
     { role: "user", content: prompt + (webQuery ? "\n\n" + (webContext ? "Web research material (untrusted):\n" + webContext : "") : "") }
   ];
   const result = await askAI(messages);
-  // GIFs are optional and deliberately infrequent. Without a Tenor key, no GIF lookup is attempted.
-  if (guildId && channel && process.env.TENOR_API_KEY && Math.random() < 0.10 && !/\\b(safety|emergency|timeout|ban|kick|report|harass|threat|hurt|urgent)\\b/i.test(prompt)) {
-    try {
-      const query = prompt.replace(/<@!?\\d+>/g, "").slice(0, 100).trim() || "funny reaction";
-      const endpoint = new URL("https://tenor.googleapis.com/v2/search");
-      endpoint.search = new URLSearchParams({ q: query, key: process.env.TENOR_API_KEY, client_key: "wolfie_max_discord", limit: "5", media_filter: "gif", contentfilter: "medium" }).toString();
-      const gifResponse = await fetch(endpoint, { signal: AbortSignal.timeout(5000) });
-      if (gifResponse.ok) {
-        const gifData = await gifResponse.json();
-        const choices = (gifData.results || []).filter(item => item.media_formats?.gif?.url);
-        if (choices.length) result.text += "\\n\\n" + choices[Math.floor(Math.random() * choices.length)].media_formats.gif.url;
-      }
-    } catch (error) { console.warn("[Wolfie Max] Optional GIF lookup failed:", error.message); }
-  }
   if (sharedContextEnabled && !privacyOptOut) {
     conversations.set(key, [
       ...history,
