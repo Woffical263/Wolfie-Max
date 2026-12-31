@@ -184,6 +184,20 @@ function permissionLabel(permission) {
   return labels[permission] || "the required Discord permission";
 }
 
+function detectExplicitModerationRequest(prompt) {
+  const text = String(prompt).trim();
+  const match = text.match(/^(?:(?:hey\s+)?wolfie(?:\s+max)?[,!:]?\s+|please\s+|can you\s+|could you\s+|i want you to\s+)*(timeout|time\s*out|kick|ban)\b/i);
+  if (!match) return null;
+  const verb = match[1].toLowerCase().replace(/\s+/g, " ");
+  const action = verb === "kick" ? "kick_member" : verb === "ban" ? "ban_member" : "timeout_member";
+  return {
+    action,
+    target: extractTargetUserId(text, null),
+    duration_minutes: extractDurationMinutes(text, null),
+    reason: null
+  };
+}
+
 async function shouldAutopilotReply(message) {
   const recent = await message.channel.messages.fetch({ limit: 8 });
   const context = [...recent.values()]
@@ -283,12 +297,24 @@ async function processUserRequest(target, guild, userId, prompt, member, current
   let plan = null;
   try { plan = await classifyManagementRequest(guild, prompt); }
   catch (error) { console.warn("[Wolfie Max] Management intent check failed:", error.message); }
-  const action = plan?.action;
+  let action = plan?.action;
   const channelActions = ["create_text_channel", "create_voice_channel", "create_category", "rename_channel", "delete_channel"];
   const roleActions = ["create_role", "rename_role", "delete_role"];
   const moderationActions = ["timeout_member", "kick_member", "ban_member"];
+  const supportedActions = [...channelActions, ...roleActions, ...moderationActions, "set_channel_role_permission"];
+  if (!supportedActions.includes(action)) {
+    const explicitModeration = detectExplicitModerationRequest(prompt);
+    if (explicitModeration) {
+      plan = { ...explicitModeration, ...(plan || {}) };
+      // Keep the explicit parser's action and verified target/duration.
+      plan.action = explicitModeration.action;
+      if (explicitModeration.target) plan.target = explicitModeration.target;
+      if (explicitModeration.duration_minutes) plan.duration_minutes = explicitModeration.duration_minutes;
+      action = plan.action;
+    }
+  }
   const permissionAction = action === "set_channel_role_permission";
-  if (![...channelActions, ...roleActions, ...moderationActions, "set_channel_role_permission"].includes(action)) {
+  if (!supportedActions.includes(action)) {
     const result = await getAIReply(guild.id, userId, prompt, currentChannel);
     return { text: result.text };
   }
