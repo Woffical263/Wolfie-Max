@@ -28,6 +28,11 @@ Never commit your real `.env` file or share API keys and bot tokens.
 - Per-server reply formatting: automatic, normal messages, or embeds.
 - Per-server response style: Bot-like (concise and structured) or Natural (relaxed and conversational); defaults to Natural.
 - Per-server personality presets: Friendly, Professional, Funny, or Strict.
+- Custom per-server personality instructions through `/personality`; server managers can reset them with `instructions:reset`.
+- Persistent server memory through `/memory` (remember, list, forget). Only managers can manage facts; Wolfie does not automatically store conversations, and each server is limited to 50 saved facts.
+- `/status` diagnostics showing configured AI, search, and GIF providers without revealing credentials; this reports configuration, not live provider uptime.
+- Better conversational continuity using a small window of recent channel messages, while excluding members who opted out and respecting the server-wide shared-context setting.
+- Configurable moderation action logging through `/modlog`; successful Wolfie-issued timeouts, kicks, and bans can be recorded in a manager-selected text channel. This is logging, not automatic punishment.
 - Members can use `/privacy opt_out:true` to exclude their messages from shared AI context, or opt back in. Server managers can use `/serverprivacy enabled:false` to disable shared context for the whole server; individual opt-outs are always respected.
 - Wolfie can use available custom server emojis naturally in responses.
 - Occasional context-aware GIF replies through KLIPY, using its high content-safety filter, direct media URLs, and required attribution. Configure `KLIPY_API_KEY` in the hosting environment to enable it; the feature stays off when the key is missing.
@@ -46,6 +51,16 @@ Never commit your real `.env` file or share API keys and bot tokens.
 - **Adaptive:** considers recent conversation activity, whether someone already answered, and whether an unsolicited reply would interrupt the discussion.
 
 Autopilot must be enabled in a text channel by a member with Manage Server permission. Unsolicited Autopilot participation is limited to that channel and is conversation-only; it cannot execute server-management actions. Direct mentions, replies to Wolfie Max, and pending confirmations work in every server text channel and bypass Autopilot cooldowns.
+
+## Server customization and memory
+
+Use `/personality instructions:<text>` to give Wolfie a server-specific tone or character. Use `instructions:reset` to clear those custom instructions and return to the selected preset. Custom instructions cannot override safety, privacy, accuracy, or Discord permission checks.
+
+Use `/memory action:remember fact:<text>` to save a server fact, `/memory action:list` to review saved facts, and `/memory action:forget memory_id:<id>` to remove one. Only members with Manage Server can manage persistent facts. Facts are stored locally in `data/server-memory.json`, are scoped to their server, and are limited to 50 entries per server. Wolfie does not automatically save conversations.
+
+Use `/modlog enabled:true channel:<text-channel>` to configure a moderation log, or `/modlog enabled:false` to disable it. The log records successful timeout, kick, and ban actions performed by Wolfie. It does not automatically punish members.
+
+Use `/status` to see whether provider keys are configured and view bot uptime. This is a configuration check, not a live API health test.
 
 ## Safety
 
