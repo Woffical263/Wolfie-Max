@@ -532,6 +532,13 @@ async function processUserRequest(target, guild, userId, prompt, member, current
     const allowed = ["create_text_channel", "create_voice_channel", "create_category", "rename_channel", "move_channel", "create_role", "rename_role"];
     const steps = Array.isArray(plan.steps) ? plan.steps : [];
     if (steps.length < 2 || steps.length > 6 || steps.some(step => !step || !allowed.includes(step.action))) return { text: "I couldn't safely build that plan. Multi-step tasks currently support 2 to 6 channel, category, and role setup changes. Deletion and moderation must be requested separately." };
+    const needsChannels = steps.some(step => ["create_text_channel", "create_voice_channel", "create_category", "rename_channel", "move_channel"].includes(step.action));
+    const needsRoles = steps.some(step => ["create_role", "rename_role"].includes(step.action));
+    if (needsChannels && !member?.permissions?.has(PermissionFlagsBits.ManageChannels)) return { text: "You need **Manage Channels** permission for this plan." };
+    if (needsRoles && !member?.permissions?.has(PermissionFlagsBits.ManageRoles)) return { text: "You need **Manage Roles** permission for this plan." };
+    const planBot = await guild.members.fetchMe();
+    if (needsChannels && !planBot.permissions.has(PermissionFlagsBits.ManageChannels)) return { text: "I need **Manage Channels** permission for this plan." };
+    if (needsRoles && !planBot.permissions.has(PermissionFlagsBits.ManageRoles)) return { text: "I need **Manage Roles** permission for this plan." };
     const labels = { create_text_channel: "Create text channel", create_voice_channel: "Create voice channel", create_category: "Create category", rename_channel: "Rename channel", move_channel: "Move channel", create_role: "Create role", rename_role: "Rename role" };
     const preview = steps.map((step, i) => (i + 1) + ". " + labels[step.action] + (step.name ? " **" + String(step.name).slice(0, 100) + "**" : "") + (step.target ? " — " + String(step.target).slice(0, 100) : "") + (step.parent ? " → " + String(step.parent).slice(0, 100) : ""));
     pendingActions.set(key, { kind: "multi_step", steps, expiresAt: Date.now() + 60000 });
