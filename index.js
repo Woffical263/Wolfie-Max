@@ -240,7 +240,7 @@ const commands = [
   new SlashCommandBuilder()
     .setName("autopilot")
     .setDescription("Enable or disable Smart Autopilot in a channel")
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)
     .addChannelOption(option => option.setName("channel").setDescription("The text channel for Autopilot").setRequired(true).addChannelTypes(ChannelType.GuildText))
     .addBooleanOption(option => option.setName("enabled").setDescription("Turn Autopilot on or off").setRequired(true))
     .addStringOption(option => option.setName("activity").setDescription("How actively Wolfie should join conversations").setRequired(false)
@@ -1796,8 +1796,8 @@ client.on(Events.InteractionCreate, async interaction => {
   }
 
   if (interaction.commandName === "autopilot") {
-    if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
-      return interaction.reply({ content: "You need the Manage Server permission to configure Autopilot.", flags: MessageFlags.Ephemeral });
+    if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageChannels)) {
+      return interaction.reply({ content: "You need the Manage Channels permission to configure Autopilot.", flags: MessageFlags.Ephemeral });
     }
     const channel = interaction.options.getChannel("channel", true);
     const enabled = interaction.options.getBoolean("enabled", true);
