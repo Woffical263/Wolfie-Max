@@ -33,7 +33,7 @@ Never commit your real `.env` file or share API keys and bot tokens.
 - Conversational channel and category creation, renaming, and deletion.
 - Role creation, renaming, deletion, and supported per-channel role permission changes.
 - Member timeout, kick, and ban actions with permission checks, role-hierarchy checks, and explicit confirmation.
-- Destructive moderation actions require a confirmation within 60 seconds. Ban actions do not delete message history.
+- Destructive and sensitive actions normally require confirmation within 60 seconds. The Discord server owner can use `/safety` to turn confirmation prompts off or on; Discord permissions and role-hierarchy checks always remain enforced. Ban actions do not delete message history.
 
 ## Autopilot modes
 
@@ -46,7 +46,7 @@ Autopilot must be enabled in a text channel by a member with Manage Server permi
 
 ## Safety
 
-Wolfie Max checks the requesting member's Discord permissions and the bot's permissions before management actions. Role and member hierarchy restrictions are enforced by the application and Discord. Review the bot's role position and permissions in each server before enabling management features.
+Wolfie Max checks the requesting member's Discord permissions and the bot's permissions before management actions. Role and member hierarchy restrictions are enforced by the application and Discord. Only the Discord server owner can use `/safety` to control confirmation prompts. Turning prompts off does not disable permission checks, role hierarchy checks, or Discord's own restrictions. Review the bot's role position and permissions in each server before enabling management features.
 
 ## Web search
 
