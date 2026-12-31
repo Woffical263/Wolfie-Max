@@ -98,6 +98,7 @@ function loadSettings() {
         autopilotMode: ["quiet", "balanced", "active", "adaptive"].includes(settings.autopilotMode) ? settings.autopilotMode : "balanced",
         responseStyle: ["bot", "natural"].includes(settings.responseStyle) ? settings.responseStyle : "natural",
         responseLength: ["short", "full"].includes(settings.responseLength) ? settings.responseLength : "short",
+        linkPreviewMode: ["auto", "show", "hide"].includes(settings.linkPreviewMode) ? settings.linkPreviewMode : "auto",
         personality: ["friendly", "professional", "funny", "strict"].includes(settings.personality) ? settings.personality : "friendly",
         customPersonality: typeof settings.customPersonality === "string" ? settings.customPersonality.slice(0, 1000) : "",
         modLogChannelId: typeof settings.modLogChannelId === "string" ? settings.modLogChannelId : null,
@@ -153,7 +154,7 @@ async function logModerationAction(guild, description) {
 }
 
 function getSettings(guildId) {
-  if (!guildSettings.has(guildId)) guildSettings.set(guildId, { outputMode: "auto", autopilotChannelId: null, autopilotMode: "balanced", responseStyle: "natural", responseLength: "short", personality: "friendly", customPersonality: "", modLogChannelId: null, serverContextEnabled: true, requireConfirmations: true });
+  if (!guildSettings.has(guildId)) guildSettings.set(guildId, { outputMode: "auto", autopilotChannelId: null, autopilotMode: "balanced", responseStyle: "natural", responseLength: "short", linkPreviewMode: "auto", personality: "friendly", customPersonality: "", modLogChannelId: null, serverContextEnabled: true, requireConfirmations: true });
   return guildSettings.get(guildId);
 }
 
@@ -1240,12 +1241,14 @@ function formatDiscordTables(text) {
 async function sendFormattedReply(target, guildId, text) {
   text = formatDiscordTables(text);
   const mode = guildId ? getSettings(guildId).outputMode : "auto";
+  const settings = guildId ? getSettings(guildId) : null;
+  const suppressLinkEmbeds = settings && (settings.linkPreviewMode === "hide" || (settings.linkPreviewMode !== "show" && settings.responseLength === "short"));
   const chunks = splitMessage(text, mode === "embeds" ? 4000 : 1900);
   for (const chunk of chunks) {
     if (mode === "embeds") {
       await target.send({ embeds: [new EmbedBuilder().setColor(0x3498db).setDescription(chunk)] });
     } else {
-      await target.send(chunk);
+      await target.send(suppressLinkEmbeds ? { content: chunk, flags: MessageFlags.SuppressEmbeds } : chunk);
     }
   }
 }
@@ -1384,6 +1387,7 @@ function buildSettingsPanel(guildId, userId, page = "home", memberPermissions = 
         { name: "MESSAGE FORMAT", value: ({auto:"Automatic",messages:"Plain messages",embeds:"Rich embeds"}[settings.outputMode] || "Automatic"), inline: true },
         { name: "RESPONSE TONE", value: ({natural:"Natural",bot:"Classic bot"}[settings.responseStyle] || settings.responseStyle), inline: true },
         { name: "RESPONSE LENGTH", value: settings.responseLength === "full" ? "Full — detailed answers" : "Short — concise answers", inline: true },
+        { name: "LINK PREVIEWS", value: ({auto:"Automatic — hidden for short replies, shown for full replies",show:"Always show",hide:"Always hide"}[settings.linkPreviewMode] || "Automatic"), inline: false },
         { name: "PERSONALITY", value: (settings.personality || "friendly").replace(/^./, c => c.toUpperCase()), inline: true },
         { name: "CUSTOM INSTRUCTIONS", value: settings.customPersonality ? "Configured — use /personality to edit or reset." : "Not configured.", inline: true },
         { name: "WHO CAN CHANGE THIS?", value: canManage ? "You can change these server-wide options." : "Manage Server permission is required.", inline: false }
@@ -1396,6 +1400,9 @@ function buildSettingsPanel(guildId, userId, page = "home", memberPermissions = 
         ["style:bot","Bot tone",ButtonStyle.Secondary,"🤖"],
         ["length:short","Short replies",settings.responseLength === "short" ? ButtonStyle.Success : ButtonStyle.Secondary,"⚡"],
         ["length:full","Full replies",settings.responseLength === "full" ? ButtonStyle.Success : ButtonStyle.Secondary,"📝"],
+        ["links:auto","Automatic previews",settings.linkPreviewMode === "auto" ? ButtonStyle.Success : ButtonStyle.Secondary,"⚙️"],
+        ["links:show","Always show links",settings.linkPreviewMode === "show" ? ButtonStyle.Success : ButtonStyle.Secondary,"🔗"],
+        ["links:hide","Always hide links",settings.linkPreviewMode === "hide" ? ButtonStyle.Success : ButtonStyle.Secondary,"🙈"],
         ["personality:friendly","Friendly",ButtonStyle.Secondary,"😊"],
         ["personality:professional","Professional",ButtonStyle.Secondary,"🧑‍💼"],
         ["personality:funny","Funny",ButtonStyle.Secondary,"😄"],
@@ -1540,12 +1547,13 @@ client.on(Events.InteractionCreate, async interaction => {
     const settings = getSettings(interaction.guildId);
     if (["home","ai","privacy","safety","autopilot","moderation","memory","system"].includes(action)) return interaction.update(buildSettingsPanel(interaction.guildId,interaction.user.id,action,interaction.memberPermissions,interaction.user.id === interaction.guild?.ownerId));
     const kind = action.split(":")[0]; const value = action.split(":")[1];
-    if (["mode","style","personality","length"].includes(kind)) {
+    if (["mode","style","personality","length","links"].includes(kind)) {
       if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) return interaction.reply({content:"You need Manage Server permission to change these settings.",flags:MessageFlags.Ephemeral});
       if (kind === "mode") settings.outputMode = value;
       if (kind === "style") settings.responseStyle = value;
       if (kind === "personality") settings.personality = value;
       if (kind === "length" && ["short", "full"].includes(value)) settings.responseLength = value;
+      if (kind === "links" && ["auto", "show", "hide"].includes(value)) settings.linkPreviewMode = value;
       saveSettings(); return interaction.update(buildSettingsPanel(interaction.guildId,interaction.user.id,"ai",interaction.memberPermissions,interaction.user.id === interaction.guild?.ownerId));
     }
     if (kind === "toggle" && value === "privacy") {
