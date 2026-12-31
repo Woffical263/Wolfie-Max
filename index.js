@@ -97,6 +97,7 @@ function loadSettings() {
         autopilotChannelId: typeof settings.autopilotChannelId === "string" ? settings.autopilotChannelId : null,
         autopilotMode: ["quiet", "balanced", "active", "adaptive"].includes(settings.autopilotMode) ? settings.autopilotMode : "balanced",
         responseStyle: ["bot", "natural"].includes(settings.responseStyle) ? settings.responseStyle : "natural",
+        responseLength: ["short", "full"].includes(settings.responseLength) ? settings.responseLength : "short",
         personality: ["friendly", "professional", "funny", "strict"].includes(settings.personality) ? settings.personality : "friendly",
         customPersonality: typeof settings.customPersonality === "string" ? settings.customPersonality.slice(0, 1000) : "",
         modLogChannelId: typeof settings.modLogChannelId === "string" ? settings.modLogChannelId : null,
@@ -152,7 +153,7 @@ async function logModerationAction(guild, description) {
 }
 
 function getSettings(guildId) {
-  if (!guildSettings.has(guildId)) guildSettings.set(guildId, { outputMode: "auto", autopilotChannelId: null, autopilotMode: "balanced", responseStyle: "natural", personality: "friendly", customPersonality: "", modLogChannelId: null, serverContextEnabled: true, requireConfirmations: true });
+  if (!guildSettings.has(guildId)) guildSettings.set(guildId, { outputMode: "auto", autopilotChannelId: null, autopilotMode: "balanced", responseStyle: "natural", responseLength: "short", personality: "friendly", customPersonality: "", modLogChannelId: null, serverContextEnabled: true, requireConfirmations: true });
   return guildSettings.get(guildId);
 }
 
@@ -1146,11 +1147,15 @@ async function getAIReply(guildId, userId, prompt, channel = null) {
   const styleInstruction = responseStyle === "bot"
     ? "Response style: Bot-like. Use concise, structured, professional assistant language. Prefer direct answers, clear labels or bullets when useful, and avoid unnecessary small talk or slang."
     : "Response style: Natural. Use relaxed, conversational, friendly wording that feels easy to talk to. Vary sentence structure naturally and avoid sounding overly formal or robotic. You are still an AI; never claim to be human.";
+  const lengthInstruction = guildId && getSettings(guildId).responseLength === "full"
+    ? "Response length: Full. Give complete, well-explained answers when the question benefits from detail. Include useful context and examples, but avoid repetition and unnecessary padding."
+    : "Response length: Short. Prefer brief, direct answers, usually 1–3 short paragraphs or a few bullets. Answer the actual question first and omit background detail unless it is needed for accuracy or safety.";
   const emojiGuide = channel?.guild?.emojis?.cache?.filter(emoji => emoji.available !== false).map(emoji => "<" + (emoji.animated ? "a" : "") + ":" + emoji.name + ":" + emoji.id + ">").slice(0, 80) || [];
   const messages = [
     { role: "system", content: SYSTEM_PROMPT },
     ...(emojiGuide.length ? [{ role: "system", content: "Available custom server emoji codes. Use one occasionally only when it naturally fits; do not overuse: " + emojiGuide.join(" ") }] : []),
     { role: "system", content: styleInstruction },
+    { role: "system", content: lengthInstruction },
     { role: "system", content: personalityInstructions[personality] || personalityInstructions.friendly },
     ...(guildId && getSettings(guildId).customPersonality ? [{
       role: "system",
@@ -1378,6 +1383,7 @@ function buildSettingsPanel(guildId, userId, page = "home", memberPermissions = 
       fields: [
         { name: "MESSAGE FORMAT", value: ({auto:"Automatic",messages:"Plain messages",embeds:"Rich embeds"}[settings.outputMode] || "Automatic"), inline: true },
         { name: "RESPONSE TONE", value: ({natural:"Natural",bot:"Classic bot"}[settings.responseStyle] || settings.responseStyle), inline: true },
+        { name: "RESPONSE LENGTH", value: settings.responseLength === "full" ? "Full — detailed answers" : "Short — concise answers", inline: true },
         { name: "PERSONALITY", value: (settings.personality || "friendly").replace(/^./, c => c.toUpperCase()), inline: true },
         { name: "CUSTOM INSTRUCTIONS", value: settings.customPersonality ? "Configured — use /personality to edit or reset." : "Not configured.", inline: true },
         { name: "WHO CAN CHANGE THIS?", value: canManage ? "You can change these server-wide options." : "Manage Server permission is required.", inline: false }
@@ -1388,6 +1394,8 @@ function buildSettingsPanel(guildId, userId, page = "home", memberPermissions = 
         ["mode:embeds","Embeds",ButtonStyle.Secondary,"🧩"],
         ["style:natural","Natural tone",ButtonStyle.Secondary,"🌿"],
         ["style:bot","Bot tone",ButtonStyle.Secondary,"🤖"],
+        ["length:short","Short replies",settings.responseLength === "short" ? ButtonStyle.Success : ButtonStyle.Secondary,"⚡"],
+        ["length:full","Full replies",settings.responseLength === "full" ? ButtonStyle.Success : ButtonStyle.Secondary,"📝"],
         ["personality:friendly","Friendly",ButtonStyle.Secondary,"😊"],
         ["personality:professional","Professional",ButtonStyle.Secondary,"🧑‍💼"],
         ["personality:funny","Funny",ButtonStyle.Secondary,"😄"],
@@ -1532,11 +1540,12 @@ client.on(Events.InteractionCreate, async interaction => {
     const settings = getSettings(interaction.guildId);
     if (["home","ai","privacy","safety","autopilot","moderation","memory","system"].includes(action)) return interaction.update(buildSettingsPanel(interaction.guildId,interaction.user.id,action,interaction.memberPermissions,interaction.user.id === interaction.guild?.ownerId));
     const kind = action.split(":")[0]; const value = action.split(":")[1];
-    if (["mode","style","personality"].includes(kind)) {
+    if (["mode","style","personality","length"].includes(kind)) {
       if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) return interaction.reply({content:"You need Manage Server permission to change these settings.",flags:MessageFlags.Ephemeral});
       if (kind === "mode") settings.outputMode = value;
       if (kind === "style") settings.responseStyle = value;
       if (kind === "personality") settings.personality = value;
+      if (kind === "length" && ["short", "full"].includes(value)) settings.responseLength = value;
       saveSettings(); return interaction.update(buildSettingsPanel(interaction.guildId,interaction.user.id,"ai",interaction.memberPermissions,interaction.user.id === interaction.guild?.ownerId));
     }
     if (kind === "toggle" && value === "privacy") {
