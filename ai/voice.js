@@ -112,7 +112,15 @@ function attachReceiver(session) {
     const opusStream = session.connection.receiver.subscribe(userId, {
       end: { behavior: EndBehaviorType.AfterSilence, duration: 850 }
     });
-    const decoder = new prism.opus.Decoder({ rate: 48000, channels: 2, frameSize: 960 });
+    let decoder;
+    try {
+      decoder = new prism.opus.Decoder({ rate: 48000, channels: 2, frameSize: 960 });
+    } catch (error) {
+      console.error("[Wolfie Voice] Could not initialize Opus decoder:", error.message);
+      opusStream.destroy();
+      return;
+    }
+    console.log("[Wolfie Voice] Receiving audio from consenting member " + userId + ".");
     const chunks = [];
     let totalBytes = 0;
     session.activeStreams.set(userId, opusStream);
@@ -213,10 +221,22 @@ async function join({ guild, voiceChannel, textChannel, client, onTranscript, ca
 
   try {
     await entersState(connection, VoiceConnectionStatus.Ready, 20000);
+    let confirmedChannelId = null;
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const me = await guild.members.fetchMe().catch(() => null);
+      confirmedChannelId = me?.voice?.channelId || null;
+      if (confirmedChannelId === voiceChannel.id) break;
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    if (confirmedChannelId !== voiceChannel.id) {
+      throw new Error("Discord did not confirm that Wolfie joined the voice channel. Check Connect permission and the server's voice connection.");
+    }
   } catch (error) {
     stop(guild.id);
-    throw new Error("Wolfie could not connect to the voice channel. Check the bot's Connect and Speak permissions.");
+    if (error.message.includes("Discord did not confirm")) throw error;
+    throw new Error("Wolfie could not establish a stable voice connection. Check Connect permission and try again.");
   }
+  console.log("[Wolfie Voice] Connected to " + voiceChannel.name + " (" + voiceChannel.id + "); receiver ready.");
   return session;
 }
 
