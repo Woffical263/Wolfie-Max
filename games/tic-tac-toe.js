@@ -9,7 +9,7 @@ function createGame({ player1, player2 = null }) {
     player1Id: player1.id,
     player1Name: player1.globalName || player1.username,
     player2Id: player2?.id || null,
-    player2Name: player2 ? (player2.globalName || player2.username) : "Wolfie",
+    player2Name: player2 ? (player2.globalName || player2.username) : "Wolfie (Bot)",
     vsBot: !player2,
     currentPlayerId: player1.id,
     status: "playing",
