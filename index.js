@@ -68,6 +68,7 @@ const { SYSTEM_PROMPT } = require("./ai/prompts");
 const voiceChat = require("./ai/voice");
 const { getWebSearchQuery, searchWeb } = require("./ai/web-search");
 const rockPaperScissors = require("./games/rock-paper-scissors");
+const ticTacToe = require("./games/tic-tac-toe");
 
 console.log("[Wolfie Max] Dependencies loaded.");
 
@@ -276,6 +277,10 @@ const commands = [
     .addSubcommand(sub => sub.setName("skip").setDescription("Skip the current track"))
     .addSubcommand(sub => sub.setName("stop").setDescription("Stop playback and clear the queue"))
     .addSubcommand(sub => sub.setName("queue").setDescription("Show the current track and upcoming uploads")),
+  new SlashCommandBuilder()
+    .setName("tictactoe")
+    .setDescription("Play Tic-Tac-Toe against Wolfie or another member")
+    .addUserOption(option => option.setName("opponent").setDescription("Challenge another server member (optional)").setRequired(false)),
   new SlashCommandBuilder()
     .setName("rps")
     .setDescription("Play Rock Paper Scissors against Wolfie Max")
@@ -1594,6 +1599,19 @@ async function handleVoiceTranscript({ guild, userId, displayName, transcript })
 client.on(Events.VoiceStateUpdate, (oldState, newState) => voiceChat.handleVoiceStateUpdate(oldState, newState));
 
 client.on(Events.InteractionCreate, async interaction => {
+  if (interaction.isButton() && interaction.customId.startsWith("wolfttt:")) {
+    const [, gameId, cellText] = interaction.customId.split(":");
+    const game = ticTacToe.getGame(gameId);
+    if (!game) return interaction.reply({ content: "This game has expired or is no longer available. Start another with /tictactoe.", flags: MessageFlags.Ephemeral });
+    const cell = Number(cellText);
+    if (!Number.isInteger(cell) || cell < 0 || cell > 8) return interaction.reply({ content: "That square is invalid.", flags: MessageFlags.Ephemeral });
+    if (game.status !== "playing") return interaction.update(ticTacToe.renderPayload(game, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle));
+    if (game.currentPlayerId !== interaction.user.id) return interaction.reply({ content: "It's not your turn in this game.", flags: MessageFlags.Ephemeral });
+    const result = ticTacToe.playMove(game.id, interaction.user.id, cell);
+    if (!result.ok) return interaction.reply({ content: result.error, flags: MessageFlags.Ephemeral });
+    if (result.botMove !== null && game.status === "playing") ticTacToe.playBotMove(game.id);
+    return interaction.update(ticTacToe.renderPayload(game, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle));
+  }
   if (interaction.isButton() && interaction.customId.startsWith("wolfsettings:")) {
     const parts = interaction.customId.split(":");
     const action = parts.slice(1, -1).join(":");
@@ -1783,6 +1801,15 @@ client.on(Events.InteractionCreate, async interaction => {
     } catch (error) {
       return interaction.editReply({ content: "I couldn't play that upload: " + error.message });
     }
+  }
+
+  if (interaction.commandName === "tictactoe") {
+    if (!interaction.guild) return interaction.reply({ content: "Tic-Tac-Toe is available in servers only.", flags: MessageFlags.Ephemeral });
+    const opponent = interaction.options.getUser("opponent");
+    if (opponent?.bot) return interaction.reply({ content: "Choose a human server member, or leave the opponent blank to play against Wolfie.", flags: MessageFlags.Ephemeral });
+    if (opponent?.id === interaction.user.id) return interaction.reply({ content: "You can't challenge yourself. Leave the opponent blank to play Wolfie.", flags: MessageFlags.Ephemeral });
+    const game = ticTacToe.createGame({ player1: interaction.user, player2: opponent || null });
+    return interaction.reply(ticTacToe.renderPayload(game, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle));
   }
 
   if (interaction.commandName === "rps") {
