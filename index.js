@@ -2013,6 +2013,7 @@ client.on(Events.InteractionCreate, async interaction => {
   }
 
   if (interaction.commandName === "rps") {
+    const ephemeral = interaction.options.getBoolean("ephemeral") ?? false;
     const playerChoice = interaction.options.getString("choice", true);
     const round = rockPaperScissors.play(playerChoice);
     const choiceLabels = { rock: "🪨 Rock", paper: "📄 Paper", scissors: "✂️ Scissors" };
@@ -2026,10 +2027,11 @@ client.on(Events.InteractionCreate, async interaction => {
       .setTitle("✊ Rock Paper Scissors")
       .setDescription("**Your choice:** " + choiceLabels[playerChoice] + "\n**Wolfie's choice:** " + choiceLabels[round.botChoice] + "\n\n" + outcomeText)
       .setFooter({ text: "Play another round with /rps" });
-    return interaction.reply({ embeds: [embed] });
+    return interaction.reply({ embeds: [embed], flags: ephemeral ? MessageFlags.Ephemeral : undefined });
   }
 
   if (interaction.commandName === "status") {
+    const ephemeral = interaction.options.getBoolean("ephemeral") ?? false;
     const configured = [
       ["Groq AI", process.env.GROQ_API_KEY],
       ["OpenRouter AI", process.env.OPENROUTER_API_KEY],
@@ -2048,7 +2050,7 @@ client.on(Events.InteractionCreate, async interaction => {
     }
     return interaction.reply({
       embeds: [new EmbedBuilder().setColor(0x3498db).setTitle("Wolfie Max status").setDescription(lines.join("\n")).setFooter({ text: "Configuration status only; credentials are never displayed." })],
-      flags: MessageFlags.Ephemeral
+      flags: ephemeral ? MessageFlags.Ephemeral : undefined
     });
   }
 
@@ -2097,7 +2099,17 @@ client.on(Events.InteractionCreate, async interaction => {
     return interaction.reply({ content: "Forgot server fact **#" + memoryId + "**.", flags: MessageFlags.Ephemeral });
   }
 
+  if (interaction.commandName === "ping") {
+    const ephemeral = interaction.options.getBoolean("ephemeral") ?? false;
+    const latency = Date.now() - interaction.createdTimestamp;
+    return interaction.reply({
+      content: "🏓 **Pong!**\n**Response latency:** " + latency + " ms\n**Discord gateway:** " + Math.round(client.ws.ping) + " ms",
+      flags: ephemeral ? MessageFlags.Ephemeral : undefined
+    });
+  }
+
   if (interaction.commandName === "rank") {
+    const ephemeral = interaction.options.getBoolean("ephemeral") ?? false;
     if (!interaction.guild) return interaction.reply({ content: "XP ranks are available in servers only.", flags: MessageFlags.Ephemeral });
     const target = interaction.options.getUser("user") || interaction.user;
     const profile = getXPProfile(interaction.guildId, target.id);
@@ -2111,15 +2123,16 @@ client.on(Events.InteractionCreate, async interaction => {
     return interaction.reply({ embeds: [new EmbedBuilder().setColor(0x4c9fe8)
       .setTitle("🏆 " + target.username + "'s Rank").setThumbnail(target.displayAvatarURL())
       .setDescription("**Level " + level + "**\n" + bar + " " + percent + "%\n**" + progress + " / " + needed + " XP** to level " + (level + 1) + "\n**Total XP:** " + profile.xp.toLocaleString())
-      .setFooter({ text: getSettings(interaction.guildId).xpEnabled ? "Earn XP by participating in server conversations." : "XP earning is currently disabled." })] });
+      .setFooter({ text: getSettings(interaction.guildId).xpEnabled ? "Earn XP by participating in server conversations." : "XP earning is currently disabled." })], flags: ephemeral ? MessageFlags.Ephemeral : undefined });
   }
 
   if (interaction.commandName === "leaderboard") {
+    const ephemeral = interaction.options.getBoolean("ephemeral") ?? false;
     if (!interaction.guild) return interaction.reply({ content: "The XP leaderboard is available in servers only.", flags: MessageFlags.Ephemeral });
     const entries = Object.entries(xpData[interaction.guildId] || {})
       .filter(([, profile]) => Number.isFinite(profile.xp) && profile.xp > 0)
       .sort((a, b) => b[1].xp - a[1].xp);
-    if (!entries.length) return interaction.reply({ content: "Nobody has earned XP yet. Start chatting to appear on the leaderboard!", flags: MessageFlags.Ephemeral });
+    if (!entries.length) return interaction.reply({ content: "Nobody has earned XP yet. Start chatting to appear on the leaderboard!", flags: ephemeral ? MessageFlags.Ephemeral : undefined });
     const top = entries.slice(0, 10);
     const lines = top.map(([userId, profile], index) => {
       const progress = getXPProgress(profile.xp);
@@ -2138,10 +2151,11 @@ client.on(Events.InteractionCreate, async interaction => {
       .setTimestamp();
     const first = await interaction.guild.members.fetch(top[0][0]).catch(() => null);
     if (first) embed.setThumbnail(first.user.displayAvatarURL({ size: 256 }));
-    return interaction.reply({ embeds: [embed] });
+    return interaction.reply({ embeds: [embed], flags: ephemeral ? MessageFlags.Ephemeral : undefined });
   }
 
   if (interaction.commandName === "globalleaderboard") {
+    const ephemeral = interaction.options.getBoolean("ephemeral") ?? false;
     if (!interaction.guild) return interaction.reply({ content: "The universal XP leaderboard is available in servers only.", flags: MessageFlags.Ephemeral });
     const totals = new Map();
     for (const guild of client.guilds.cache.values()) {
@@ -2152,7 +2166,7 @@ client.on(Events.InteractionCreate, async interaction => {
       }
     }
     const entries = [...totals.entries()].sort((a, b) => b[1] - a[1]);
-    if (!entries.length) return interaction.reply({ content: "Nobody has earned XP yet across Wolfie's servers.", flags: MessageFlags.Ephemeral });
+    if (!entries.length) return interaction.reply({ content: "Nobody has earned XP yet across Wolfie's servers.", flags: ephemeral ? MessageFlags.Ephemeral : undefined });
     const top = entries.slice(0, 10);
     const lines = top.map(([userId, xp], index) => {
       const progress = getXPProgress(xp);
@@ -2166,7 +2180,7 @@ client.on(Events.InteractionCreate, async interaction => {
       .setDescription(lines.join("\n\n"))
       .setFooter({ text: (ownIndex >= 0 ? "Your global position: #" + (ownIndex + 1) + " of " + entries.length : entries.length + " members ranked") + " • Combined XP across Wolfie's servers" })
       .setTimestamp();
-    return interaction.reply({ embeds: [embed] });
+    return interaction.reply({ embeds: [embed], flags: ephemeral ? MessageFlags.Ephemeral : undefined });
   }
 
   if (interaction.commandName === "xpconfig") {
@@ -2402,9 +2416,10 @@ client.on(Events.InteractionCreate, async interaction => {
 
   if (interaction.commandName !== "ai") return;
   const prompt = interaction.options.getString("message", true).trim();
+  const ephemeral = interaction.options.getBoolean("ephemeral") ?? false;
   if (!prompt) return interaction.reply({ content: "Please enter a message for me.", flags: MessageFlags.Ephemeral });
 
-  await interaction.deferReply();
+  await interaction.deferReply({ flags: ephemeral ? MessageFlags.Ephemeral : undefined });
   try {
     if (isExplicitGifRequest(prompt)) {
       const gifTarget = {
