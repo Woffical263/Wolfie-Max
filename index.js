@@ -333,10 +333,12 @@ const commands = [
   new SlashCommandBuilder()
     .setName("ai")
     .setDescription("Chat with Wolfie Max")
-    .addStringOption(option => option.setName("message").setDescription("What would you like to ask?").setRequired(true).setMaxLength(1800)),
+    .addStringOption(option => option.setName("message").setDescription("What would you like to ask?").setRequired(true).setMaxLength(1800))
+    .addBooleanOption(option => option.setName("ephemeral").setDescription("Only show the response to you (default: no)")),
   new SlashCommandBuilder()
     .setName("settings")
-    .setDescription("Open the interactive Wolfie Max settings dashboard"),
+    .setDescription("Open the interactive Wolfie Max settings dashboard")
+    .addBooleanOption(option => option.setName("ephemeral").setDescription("Only show the dashboard to you (default: no)")),
   new SlashCommandBuilder()
     .setName("privacy")
     .setDescription("Opt out of shared AI conversation context in this server")
@@ -381,13 +383,16 @@ const commands = [
   new SlashCommandBuilder()
     .setName("rank")
     .setDescription("View your or another member's XP and level")
-    .addUserOption(option => option.setName("user").setDescription("Member whose rank to view").setRequired(false)),
+    .addUserOption(option => option.setName("user").setDescription("Member whose rank to view").setRequired(false))
+    .addBooleanOption(option => option.setName("ephemeral").setDescription("Only show the result to you (default: no)")),
   new SlashCommandBuilder()
     .setName("leaderboard")
-    .setDescription("View the server XP leaderboard"),
+    .setDescription("View the server XP leaderboard")
+    .addBooleanOption(option => option.setName("ephemeral").setDescription("Only show the result to you (default: no)")),
   new SlashCommandBuilder()
     .setName("globalleaderboard")
-    .setDescription("View the combined XP leaderboard across Wolfie's servers"),
+    .setDescription("View the combined XP leaderboard across Wolfie's servers")
+    .addBooleanOption(option => option.setName("ephemeral").setDescription("Only show the result to you (default: no)")),
   new SlashCommandBuilder()
     .setName("xpconfig")
     .setDescription("Configure the server XP system")
@@ -469,7 +474,8 @@ const commands = [
       )),
   new SlashCommandBuilder()
     .setName("status")
-    .setDescription("Show Wolfie Max service configuration and runtime status"),
+    .setDescription("Show Wolfie Max service configuration and runtime status")
+    .addBooleanOption(option => option.setName("ephemeral").setDescription("Only show the result to you (default: no)")),
   new SlashCommandBuilder()
     .setName("bypass")
     .setDescription("Manage the server Manage Server permission bypass list")
@@ -1744,7 +1750,7 @@ function buildSettingsPanel(guildId, userId, page = "home", memberPermissions = 
     .setTitle(page === "home" ? "🐺  " + selected.title : "⚙️  " + selected.title)
     .setDescription((page === "home" ? "**SERVER CONTROL CENTER**\n\n" : "") + selected.body)
     .addFields(selected.fields)
-    .setFooter({ text: "WOLFIE MAX  •  Private settings  •  Changes save immediately" });
+    .setFooter({ text: "WOLFIE MAX  •  Settings dashboard  •  Changes save immediately" });
 
   return { embeds: [embed], components: rows };
 }
@@ -2000,7 +2006,10 @@ client.on(Events.InteractionCreate, async interaction => {
     if (opponent?.bot) return interaction.reply({ content: "Choose a human server member, or leave the opponent blank to play Wolfie.", flags: MessageFlags.Ephemeral });
     if (opponent?.id === interaction.user.id) return interaction.reply({ content: "You cannot challenge yourself. Leave the opponent blank to play Wolfie.", flags: MessageFlags.Ephemeral });
     const game = connectFour.createGame({ player1: interaction.user, player2: opponent || null });
-    return interaction.reply(connectFour.renderPayload(game, ActionRowBuilder, StringSelectMenuBuilder));
+    return interaction.reply({
+      ...connectFour.renderPayload(game, ActionRowBuilder, StringSelectMenuBuilder),
+      flags: opponent ? undefined : MessageFlags.Ephemeral
+    });
   }
 
   if (interaction.commandName === "tictactoe") {
@@ -2009,11 +2018,13 @@ client.on(Events.InteractionCreate, async interaction => {
     if (opponent?.bot) return interaction.reply({ content: "Choose a human server member, or leave the opponent blank to play against Wolfie.", flags: MessageFlags.Ephemeral });
     if (opponent?.id === interaction.user.id) return interaction.reply({ content: "You can't challenge yourself. Leave the opponent blank to play Wolfie.", flags: MessageFlags.Ephemeral });
     const game = ticTacToe.createGame({ player1: interaction.user, player2: opponent || null });
-    return interaction.reply(ticTacToe.renderPayload(game, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle));
+    return interaction.reply({
+      ...ticTacToe.renderPayload(game, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle),
+      flags: opponent ? undefined : MessageFlags.Ephemeral
+    });
   }
 
   if (interaction.commandName === "rps") {
-    const ephemeral = interaction.options.getBoolean("ephemeral") ?? false;
     const playerChoice = interaction.options.getString("choice", true);
     const round = rockPaperScissors.play(playerChoice);
     const choiceLabels = { rock: "🪨 Rock", paper: "📄 Paper", scissors: "✂️ Scissors" };
@@ -2180,7 +2191,7 @@ client.on(Events.InteractionCreate, async interaction => {
       .setDescription(lines.join("\n\n"))
       .setFooter({ text: (ownIndex >= 0 ? "Your global position: #" + (ownIndex + 1) + " of " + entries.length : entries.length + " members ranked") + " • Combined XP across Wolfie's servers" })
       .setTimestamp();
-    return interaction.reply({ embeds: [embed], flags: ephemeral ? MessageFlags.Ephemeral : undefined });
+    return interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
   }
 
   if (interaction.commandName === "xpconfig") {
@@ -2369,7 +2380,11 @@ client.on(Events.InteractionCreate, async interaction => {
 
   if (interaction.commandName === "settings") {
     if (!interaction.guildId) return interaction.reply({content:"Open settings inside a Discord server.",flags:MessageFlags.Ephemeral});
-    return interaction.reply({ ...buildSettingsPanel(interaction.guildId,interaction.user.id,"home",interaction.memberPermissions,interaction.user.id === interaction.guild?.ownerId), flags: MessageFlags.Ephemeral });
+    const ephemeral = interaction.options.getBoolean("ephemeral") ?? false;
+    return interaction.reply({
+      ...buildSettingsPanel(interaction.guildId,interaction.user.id,"home",interaction.memberPermissions,interaction.user.id === interaction.guild?.ownerId),
+      flags: ephemeral ? MessageFlags.Ephemeral : undefined
+    });
   }
 
   if (interaction.commandName === "bypass") {
