@@ -309,7 +309,7 @@ function resolveEmojiShortcodes(text, guild = null) {
     skull: "💀", clown: "🤡", sparkles: "✨", 100: "💯"
   };
 
-  return String(text || "").replace(/(?<![<\\w:]):([A-Za-z0-9_]{2,32}):(?![\\w:])/g, (match, name) => {
+  return String(text || "").replace(/(?<![<\w:]):([A-Za-z0-9_]{2,32}):(?![\w:])/g, (match, name) => {
     const key = name.toLowerCase();
     return customByName.get(key) || unicodeAliases[key] || match;
   });
