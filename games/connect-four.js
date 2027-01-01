@@ -73,7 +73,7 @@ function playBotMove(gameId) {
 function renderPayload(game, ActionRowBuilder, StringSelectMenuBuilder) {
   const lines = ["**CONNECT 4**", "🔴 " + game.player1Name + "   ·   🟡 " + game.player2Name, ""];
   for (let row = 0; row < ROWS; row++) lines.push(game.board[row].map(cell => cell || "⚫").join(" "));
-  lines.push("1  2  3  4  5  6  7", "");
+  lines.push("1️⃣ 2️⃣ 3️⃣ 4️⃣ 5️⃣ 6️⃣ 7️⃣", "");
   if (game.status === "won") lines.push("🏆 **" + (game.winnerId === game.player1Id ? game.player1Name : game.player2Name) + " wins!**");
   else if (game.status === "draw") lines.push("🤝 **Draw game**");
   else lines.push("▶ **" + (game.currentPlayerId === game.player1Id ? game.player1Name : game.player2Name) + "'s turn** " + (game.currentPlayerId === game.player1Id ? "🔴" : "🟡"), "Choose a column:");
