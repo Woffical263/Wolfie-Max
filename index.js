@@ -1486,7 +1486,7 @@ client.once(Events.ClientReady, readyClient => {
 });
 client.on(Events.Error, error => console.error("[Wolfie Max] Discord client error:", error));
 
-async function getAIReply(guildId, userId, prompt, channel = null) {
+async function getAIReplyNow(guildId, userId, prompt, channel = null) {
   // In servers, share short-term context per channel so Wolfie can follow group discussions.
   // DMs remain private and keyed to the individual user.
   const key = guildId ? guildId + ":channel:" + (channel?.id || "unknown") : "dm:" + userId;
@@ -1592,6 +1592,29 @@ async function getAIReply(guildId, userId, prompt, channel = null) {
     ].slice(-MAX_HISTORY_MESSAGES));
   }
   return result;
+const recentAIResponses = new Map();
+async function getAIReply(guildId, userId, prompt, channel = null) {
+  const cleanPrompt = String(prompt || "").trim();
+  if (cleanPrompt.length === 1) return { text: "", ignored: true };
+  const { runGuardedAIRequest } = require("./ai/request-guard");
+  const result = await runGuardedAIRequest({
+    guildId,
+    userId,
+    prompt: cleanPrompt,
+    task: () => getAIReplyNow(guildId, userId, cleanPrompt, channel)
+  });
+  if (result.blocked) return { text: "", blocked: true, reason: result.reason, retryAfterMs: result.retryAfterMs };
+  const normalized = String(result.value?.text || "").replace(/\\s+/g, " ").trim().toLowerCase();
+  if (guildId && normalized) {
+    const now = Date.now();
+    const recent = (recentAIResponses.get(guildId) || []).filter(item => now - item.at < 60000);
+    if (recent.some(item => item.text === normalized)) return { text: "", duplicate: true };
+    recent.push({ text: normalized, at: now });
+    recentAIResponses.set(guildId, recent.slice(-30));
+  }
+  return result.value;
+}
+
 }
 
 function formatDiscordTables(text) {
