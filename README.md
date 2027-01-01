@@ -24,7 +24,7 @@ Never commit your real `.env` file or share API keys and bot tokens.
 - `/ai` chat command.
 - Short-term conversation context shared within each server channel; direct messages remain private per user. This in-memory context resets when the bot restarts.
 - Groq → OpenRouter → Cloudflare provider fallback.
-- Live web search through Tavily (primary) with Serper (backup) for explicit lookups and current information. If Tavily errors, is unconfigured, rate-limited, or returns no usable results, Wolfie tries Serper. Search results are summarized with source links.
+- Live web search through Tavily (primary), Serper (backup), and Wikipedia (final no-key fallback) for explicit lookups and current information. If Tavily errors, is unconfigured, rate-limited, or returns no usable results, Wolfie tries Serper; if that also fails, it searches Wikipedia. Wikipedia is an encyclopedia fallback, not a replacement for broad web search or breaking-news coverage. Search results are summarized with source links.
 - Per-server reply formatting: automatic, normal messages, or embeds.
 - Per-server response style: Bot-like (concise and structured) or Natural (relaxed and conversational); defaults to Natural.
 - Per-server personality presets: Friendly, Professional, Funny, or Strict.
@@ -74,7 +74,7 @@ Wolfie Max checks the requesting member's Discord permissions and the bot's perm
 
 ## Web search
 
-Set `TAVILY_API_KEY` in the hosting environment for primary web search and `SERPER_API_KEY` for backup search. Serper provides 2,500 free queries at signup with no credit card required, according to its current website; paid credits are optional. Wolfie searches when a user explicitly asks it to look something up or asks for time-sensitive information. If Tavily is unavailable, rate-limited, unconfigured, or returns no usable results, Wolfie automatically tries Serper. It uses a small set of search-result snippets, treats page content as untrusted input, and includes source links in its answer. If both providers fail or are unconfigured, Wolfie reports that live search is temporarily unavailable.
+Set `TAVILY_API_KEY` in the hosting environment for primary web search and `SERPER_API_KEY` for backup search. Wikipedia is included as a third, no-key fallback. Serper provides 2,500 free queries at signup with no credit card required, according to its current website; paid credits are optional. Wolfie searches when a user explicitly asks it to look something up or asks for time-sensitive information. If Tavily is unavailable, rate-limited, unconfigured, or returns no usable results, Wolfie automatically tries Serper. If Serper also fails or returns no usable results, Wolfie tries Wikipedia's official MediaWiki search API. Wikipedia is a narrower encyclopedia source, so it may not help with breaking news, niche sites, or information not covered by Wikipedia. Wolfie uses a small set of search-result snippets, treats page content as untrusted input, and includes source links in its answer. If all three providers fail, Wolfie reports that live search is temporarily unavailable.
 
 
 ## KLIPY GIF integration
