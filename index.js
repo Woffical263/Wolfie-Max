@@ -331,6 +331,9 @@ const commands = [
     .setName("leaderboard")
     .setDescription("View the server XP leaderboard"),
   new SlashCommandBuilder()
+    .setName("globalleaderboard")
+    .setDescription("View the combined XP leaderboard across Wolfie's servers"),
+  new SlashCommandBuilder()
     .setName("xpconfig")
     .setDescription("Configure the server XP system")
     .addBooleanOption(option => option.setName("enabled").setDescription("Enable or disable XP").setRequired(true))
@@ -2065,6 +2068,26 @@ client.on(Events.InteractionCreate, async interaction => {
       return medal + " <@" + id + "> — **Level " + getLevelFromXP(p.xp) + "** · " + p.xp.toLocaleString() + " XP";
     });
     return interaction.reply({ embeds: [new EmbedBuilder().setColor(0xf1c40f).setTitle("🏆 Server XP Leaderboard").setDescription(lines.join("\n"))] });
+  }
+
+  if (interaction.commandName === "globalleaderboard") {
+    if (!interaction.guild) return interaction.reply({ content: "The universal XP leaderboard is available in servers only.", flags: MessageFlags.Ephemeral });
+    const totals = new Map();
+    for (const guild of client.guilds.cache.values()) {
+      const profiles = xpData[guild.id] || {};
+      for (const [userId, profile] of Object.entries(profiles)) {
+        if (!Number.isFinite(profile.xp) || profile.xp <= 0) continue;
+        const current = totals.get(userId) || 0;
+        totals.set(userId, current + profile.xp);
+      }
+    }
+    const top = [...totals.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
+    if (!top.length) return interaction.reply({ content: "Nobody has earned XP yet across Wolfie's servers.", flags: MessageFlags.Ephemeral });
+    const lines = top.map(([userId, xp], index) => {
+      const medal = ["🥇", "🥈", "🥉"][index] || "**" + (index + 1) + ".**";
+      return medal + " <@" + userId + "> — **Level " + getLevelFromXP(xp) + "** · " + xp.toLocaleString() + " universal XP";
+    });
+    return interaction.reply({ embeds: [new EmbedBuilder().setColor(0x2ecc71).setTitle("🌐 Universal XP Leaderboard").setDescription(lines.join("\n")).setFooter({ text: "Combined XP from servers Wolfie Max is currently in." })] });
   }
 
   if (interaction.commandName === "xpconfig") {
