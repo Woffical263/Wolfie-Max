@@ -20,7 +20,8 @@ const commands = [
     .addBooleanOption(option => option.setName("ephemeral").setDescription("Only show the result to you (default: no)")),
   new SlashCommandBuilder()
     .setName("settings")
-    .setDescription("Open the interactive Wolfie Max settings dashboard"),
+    .setDescription("Open the interactive Wolfie Max settings dashboard")
+    .addBooleanOption(option => option.setName("ephemeral").setDescription("Only show the dashboard to you (default: no)")),
   new SlashCommandBuilder()
     .setName("privacy")
     .setDescription("Opt out of shared AI conversation context in this server")
@@ -149,8 +150,7 @@ const commands = [
         { name: "🪨 Rock", value: "rock" },
         { name: "📄 Paper", value: "paper" },
         { name: "✂️ Scissors", value: "scissors" }
-      ))
-    .addBooleanOption(option => option.setName("ephemeral").setDescription("Only show the result to you (default: no)")),
+      )),
   new SlashCommandBuilder()
     .setName("status")
     .setDescription("Show Wolfie Max service configuration and runtime status")
