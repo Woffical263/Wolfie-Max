@@ -329,6 +329,96 @@ function splitMessage(text, limit = 1900) {
   return chunks;
 }
 
+
+// Lightweight, read-only provider health probes. Results are cached for 10 minutes
+// so /status cannot repeatedly hit provider health endpoints or search quotas.
+const apiHealthCache = new Map();
+const API_HEALTH_CACHE_MS = 10 * 60 * 1000;
+
+async function probeApiHealth(name, url, headers = {}) {
+  const cached = apiHealthCache.get(name);
+  if (cached && Date.now() - cached.checkedAt < API_HEALTH_CACHE_MS) return cached.result;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 6000);
+  const startedAt = Date.now();
+  let result;
+  try {
+    const response = await fetch(url, { method: "GET", headers, signal: controller.signal });
+    const latency = Date.now() - startedAt;
+    if (response.ok) {
+      result = { status: "online", latency, detail: "HTTP " + response.status };
+    } else if (response.status === 429) {
+      result = { status: "limited", latency, detail: "Rate limited (HTTP 429)" };
+    } else if (response.status === 401 || response.status === 403) {
+      result = { status: "auth_error", latency, detail: "Authentication or permission error (HTTP " + response.status + ")" };
+    } else {
+      result = { status: response.status >= 500 ? "offline" : "unavailable", latency, detail: "HTTP " + response.status };
+    }
+  } catch (error) {
+    result = {
+      status: "offline",
+      latency: Date.now() - startedAt,
+      detail: error.name === "AbortError" ? "Timed out after 6 seconds" : "Network request failed"
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
+  apiHealthCache.set(name, { checkedAt: Date.now(), result });
+  return result;
+}
+
+async function getApiHealth() {
+  const checks = [];
+  const add = (name, configured, url, headers) => {
+    if (!configured) {
+      checks.push(Promise.resolve({ name, status: "not_configured", detail: "Not configured" }));
+    } else if (!url) {
+      checks.push(Promise.resolve({ name, status: "unverified", detail: "No credit-free health endpoint; no usage request sent" }));
+    } else {
+      checks.push(probeApiHealth(name, url, headers).then(result => ({ name, ...result })));
+    }
+  };
+
+  add("Groq AI", Boolean(process.env.GROQ_API_KEY),
+    "https://api.groq.com/openai/v1/models",
+    process.env.GROQ_API_KEY ? { Authorization: "Bearer " + process.env.GROQ_API_KEY } : {});
+  add("OpenRouter AI", Boolean(process.env.OPENROUTER_API_KEY),
+    "https://openrouter.ai/api/v1/key",
+    process.env.OPENROUTER_API_KEY ? { Authorization: "Bearer " + process.env.OPENROUTER_API_KEY } : {});
+  const cloudflareConfigured = Boolean(process.env.CLOUDFLARE_API_TOKEN && process.env.CLOUDFLARE_ACCOUNT_ID);
+  add("Cloudflare AI", cloudflareConfigured,
+    cloudflareConfigured ? "https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(process.env.CLOUDFLARE_ACCOUNT_ID) + "/ai/models/search?search=gpt" : null,
+    cloudflareConfigured ? { Authorization: "Bearer " + process.env.CLOUDFLARE_API_TOKEN } : {});
+  add("Tavily search", Boolean(process.env.TAVILY_API_KEY),
+    "https://api.tavily.com/usage",
+    process.env.TAVILY_API_KEY ? { Authorization: "Bearer " + process.env.TAVILY_API_KEY } : {});
+  // Serper has no documented, credit-free key health endpoint. A search request
+  // would consume usage, so report configuration without sending one.
+  add("Serper search", Boolean(process.env.SERPER_API_KEY), null, {});
+  add("Wikipedia fallback", true,
+    "https://en.wikipedia.org/w/api.php?action=query&meta=siteinfo&format=json",
+    { Accept: "application/json", "User-Agent": "WolfieMaxDiscordBot/1.0 (API health check)" });
+  add("KLIPY GIFs", Boolean(process.env.KLIPY_API_KEY), null, {});
+
+  return Promise.all(checks);
+}
+
+function formatApiHealthLine(item) {
+  const labels = {
+    online: "🟢 Online",
+    limited: "🟠 Rate limited",
+    auth_error: "🔴 Auth/permission error",
+    offline: "🔴 Offline",
+    unavailable: "🟠 Unavailable",
+    not_configured: "⚪ Not configured",
+    unverified: "⚪ Configured · not probed"
+  };
+  const timing = Number.isFinite(item.latency) ? " · " + item.latency + " ms" : "";
+  return (labels[item.status] || "⚪ Unknown") + " **" + item.name + "**" + timing +
+    (item.detail ? "\\n> " + item.detail : "");
+}
+
 const commands = [
   new SlashCommandBuilder()
     .setName("ai")
@@ -2047,29 +2137,28 @@ client.on(Events.InteractionCreate, async interaction => {
 
   if (interaction.commandName === "status") {
     const ephemeral = interaction.options.getBoolean("ephemeral") ?? false;
-    const configured = [
-      ["Groq AI", process.env.GROQ_API_KEY],
-      ["OpenRouter AI", process.env.OPENROUTER_API_KEY],
-      ["Cloudflare AI", process.env.CLOUDFLARE_API_TOKEN && process.env.CLOUDFLARE_ACCOUNT_ID],
-      ["Tavily search", process.env.TAVILY_API_KEY],
-      ["Serper backup search", process.env.SERPER_API_KEY],
-      ["Wikipedia search fallback", true],
-      ["KLIPY GIFs", process.env.KLIPY_API_KEY]
-    ];
-    const lines = configured.map(([name, value]) => (value ? "🟢" : "⚪") + " **" + name + ":** " + (value ? "Configured" : "Not configured"));
-    lines.push("**Discord connection:** Connected");
+    await interaction.deferReply({ flags: ephemeral ? MessageFlags.Ephemeral : undefined });
+
+    const [apiHealth] = await Promise.all([getApiHealth()]);
+    const lines = apiHealth.map(formatApiHealthLine);
+    lines.push("");
+    lines.push("**Discord gateway:** " + (client.isReady() ? "🟢 Connected" : "🔴 Disconnected") +
+      (Number.isFinite(client.ws.ping) && client.ws.ping >= 0 ? " · " + client.ws.ping + " ms" : ""));
     lines.push("**Uptime:** " + Math.floor(process.uptime() / 60) + " minutes");
     if (interaction.guildId) {
       lines.push("**Saved server facts:** " + (serverMemory.get(interaction.guildId) || []).length);
       lines.push("**Shared context:** " + (getSettings(interaction.guildId).serverContextEnabled ? "Enabled" : "Disabled"));
     }
-    return interaction.reply({
-      embeds: [new EmbedBuilder().setColor(0x3498db).setTitle("Wolfie Max status").setDescription(lines.join("\n")).setFooter({ text: "Configuration status only; credentials are never displayed." })],
-      flags: ephemeral ? MessageFlags.Ephemeral : undefined
-    });
-  }
 
-  if (interaction.commandName === "personality") {
+    const checkedAt = new Date().toISOString().replace("T", " ").replace(/\\.\\d{3}Z$/, " UTC");
+    return interaction.editReply({
+      embeds: [new EmbedBuilder()
+        .setColor(0x3498db)
+        .setTitle("Wolfie Max · Live system status")
+        .setDescription(lines.join("\\n"))
+        .setFooter({ text: "Read-only health checks · Results cached for 10 minutes · Checked " + checkedAt })]
+    });
+  }  if (interaction.commandName === "personality") {
     if (!interaction.guild || !hasServerManagerAccess(interaction)) {
       return interaction.reply({ content: "You need Manage Server permission to change Wolfie's personality.", flags: MessageFlags.Ephemeral });
     }
