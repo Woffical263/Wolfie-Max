@@ -1609,7 +1609,7 @@ client.on(Events.InteractionCreate, async interaction => {
     if (game.currentPlayerId !== interaction.user.id) return interaction.reply({ content: "It's not your turn in this game.", flags: MessageFlags.Ephemeral });
     const result = ticTacToe.playMove(game.id, interaction.user.id, cell);
     if (!result.ok) return interaction.reply({ content: result.error, flags: MessageFlags.Ephemeral });
-    if (result.botMove !== null && game.status === "playing") ticTacToe.playBotMove(game.id);
+    if (result.botMove && game.status === "playing") ticTacToe.playBotMove(game.id);
     return interaction.update(ticTacToe.renderPayload(game, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle));
   }
   if (interaction.isButton() && interaction.customId.startsWith("wolfsettings:")) {
