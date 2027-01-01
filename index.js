@@ -368,6 +368,53 @@ async function probeApiHealth(name, url, headers = {}) {
   return result;
 }
 
+async function probeKlipyStatus() {
+  const name = "KLIPY service status";
+  const cached = apiHealthCache.get(name);
+  if (cached && Date.now() - cached.checkedAt < API_HEALTH_CACHE_MS) return cached.result;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 6000);
+  const startedAt = Date.now();
+  let result;
+  try {
+    const response = await fetch("https://status.klipy.com/", {
+      method: "GET",
+      headers: { Accept: "text/html" },
+      signal: controller.signal
+    });
+    const latency = Date.now() - startedAt;
+    const page = (await response.text()).toLowerCase();
+    if (!response.ok) {
+      result = {
+        status: response.status >= 500 ? "offline" : "unavailable",
+        latency,
+        detail: "Official status page returned HTTP " + response.status
+      };
+    } else if (/major outage|all systems down|service outage/.test(page)) {
+      result = { status: "offline", latency, detail: "KLIPY status page reports a service outage (HTTP " + response.status + ")" };
+    } else if (/partial outage|degraded performance|some systems.*disrupted/.test(page)) {
+      result = { status: "unavailable", latency, detail: "KLIPY status page reports degraded service (HTTP " + response.status + ")" };
+    } else if (/under maintenance|maintenance in progress/.test(page)) {
+      result = { status: "unavailable", latency, detail: "KLIPY status page reports maintenance (HTTP " + response.status + ")" };
+    } else if (/all systems operational/.test(page)) {
+      result = { status: "online", latency, detail: "Official KLIPY status page: All systems operational (HTTP " + response.status + ")" };
+    } else {
+      result = { status: "unavailable", latency, detail: "Status page is reachable, but its service state could not be read (HTTP " + response.status + ")" };
+    }
+  } catch (error) {
+    result = {
+      status: "offline",
+      latency: Date.now() - startedAt,
+      detail: error.name === "AbortError" ? "KLIPY status page timed out after 6 seconds" : "KLIPY status page could not be reached"
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
+  apiHealthCache.set(name, { checkedAt: Date.now(), result });
+  return result;
+}
+
 async function getApiHealth() {
   const checks = [];
   const add = (name, configured, url, headers) => {
@@ -400,7 +447,13 @@ async function getApiHealth() {
   add("Wikipedia fallback", true,
     "https://en.wikipedia.org/w/api.php?action=query&meta=siteinfo&format=json",
     { Accept: "application/json", "User-Agent": "WolfieMaxDiscordBot/1.0 (API health check)" });
-  add("KLIPY GIFs", Boolean(process.env.KLIPY_API_KEY), null, {});
+  checks.push(probeKlipyStatus().then(result => ({
+    name: "KLIPY service status",
+    ...result,
+    detail: (result.detail || "") + (process.env.KLIPY_API_KEY
+      ? " · KLIPY API key configured; key validity not tested."
+      : " · KLIPY API key not configured.")
+  })));
 
   return Promise.all(checks);
 }
