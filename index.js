@@ -1365,14 +1365,14 @@ async function getAIReply(guildId, userId, prompt, channel = null) {
       const search = await searchWeb(webQuery);
       console.log("[Wolfie Max] Web search completed with " + search.results.length + " result(s) via " + search.provider + ".");
       if (!search.results.length) {
-        return { text: "I searched the web for **" + webQuery + "**, but neither configured search provider returned useful results. Try rephrasing the question." };
+        return { text: "I searched the web for **" + webQuery + "**, but the configured providers and Wikipedia fallback returned useful results. Try rephrasing the question." };
       }
       webContext = "Web search query: " + search.query + "\n" + search.results.map((item, index) =>
         (index + 1) + ". " + item.title + "\nURL: " + item.url + "\nSnippet: " + item.content
       ).join("\n\n");
     } catch (error) {
       console.warn("[Wolfie Max] Web search failed:", error.message);
-      return { text: "I couldn't complete a live web search because both configured search providers are unavailable. Please try again later." };
+      return { text: "I couldn't complete a live web search because all search providers are unavailable. Please try again later." };
     }
   }
 
@@ -1707,7 +1707,7 @@ function buildSettingsPanel(guildId, userId, page = "home", memberPermissions = 
       body: "Configuration overview. This page does not run live provider health checks.",
       fields: [
         { name: "AI PROVIDERS", value: [process.env.GROQ_API_KEY,process.env.OPENROUTER_API_KEY,process.env.CLOUDFLARE_API_TOKEN].filter(Boolean).length + " / 3 configured", inline: true },
-        { name: "WEB SEARCH", value: process.env.TAVILY_API_KEY || process.env.SERPER_API_KEY ? "🟢 Configured" : "⚪ Not configured", inline: true },
+        { name: "WEB SEARCH", value: (process.env.TAVILY_API_KEY || process.env.SERPER_API_KEY) ? "🟢 Tavily/Serper configured + Wikipedia fallback" : "🟢 Wikipedia fallback available", inline: true },
         { name: "GIF PROVIDER", value: process.env.KLIPY_API_KEY ? "🟢 Configured" : "⚪ Not configured", inline: true },
         { name: "UPTIME", value: Math.floor(process.uptime() / 60) + " minutes", inline: true },
         { name: "NOTE", value: "Configured credentials do not guarantee that a service is currently responding. Secret values are never shown.", inline: false }
@@ -2036,6 +2036,7 @@ client.on(Events.InteractionCreate, async interaction => {
       ["Cloudflare AI", process.env.CLOUDFLARE_API_TOKEN && process.env.CLOUDFLARE_ACCOUNT_ID],
       ["Tavily search", process.env.TAVILY_API_KEY],
       ["Serper backup search", process.env.SERPER_API_KEY],
+      ["Wikipedia search fallback", true],
       ["KLIPY GIFs", process.env.KLIPY_API_KEY]
     ];
     const lines = configured.map(([name, value]) => (value ? "🟢" : "⚪") + " **" + name + ":** " + (value ? "Configured" : "Not configured"));
