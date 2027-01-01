@@ -418,9 +418,9 @@ function formatApiHealthField(item) {
   const timing = Number.isFinite(item.latency) ? " · " + item.latency + " ms" : "";
   return {
     name: (labels[item.status] || "⚪ Unknown") + " · " + item.name + timing,
-    value: item.detail || (item.name === "Serper search"
-      ? "Public service health only; SERPER_API_KEY was not tested."
-      : "Health endpoint responded successfully."),
+    value: item.name === "Serper search"
+      ? (item.detail || "Service response received") + " · Public service health only; SERPER_API_KEY was not tested."
+      : (item.detail || "Health endpoint responded successfully."),
     inline: false
   };
 }
