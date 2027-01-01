@@ -343,6 +343,11 @@ const commands = [
     .addStringOption(option => option.setName("fact").setDescription("The fact to remember").setRequired(false).setMaxLength(500))
     .addIntegerOption(option => option.setName("memory_id").setDescription("The ID of the fact to forget").setRequired(false).setMinValue(1)),
   new SlashCommandBuilder()
+    .setName("purge")
+    .setDescription("Delete a number of recent messages from this channel")
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
+    .addIntegerOption(option => option.setName("amount").setDescription("Number of messages to delete (1-100)").setRequired(true).setMinValue(1).setMaxValue(100)),
+  new SlashCommandBuilder()
     .setName("modlog")
     .setDescription("Configure Wolfie Max's moderation action log")
     
@@ -2231,6 +2236,43 @@ client.on(Events.InteractionCreate, async interaction => {
         + "Alert cooldown: **" + settings.smartModCooldown + "s**. Alerts go to the moderation log. No automatic punishments are applied.",
       flags: MessageFlags.Ephemeral
     });
+  }
+
+  if (interaction.commandName === "purge") {
+    if (!interaction.guild || !interaction.channel?.isTextBased() || !interaction.channel.messages) {
+      return interaction.reply({ content: "Purge can only be used in a server text channel.", flags: MessageFlags.Ephemeral });
+    }
+    if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageMessages) && !isTrustedOwner(interaction.user.id) && !hasManagerBypass(interaction.guildId, interaction.user.id)) {
+      return interaction.reply({ content: "You need the **Manage Messages** permission to use /purge.", flags: MessageFlags.Ephemeral });
+    }
+    const botMember = await interaction.guild.members.fetchMe().catch(() => null);
+    if (!botMember?.permissionsIn(interaction.channel).has(PermissionFlagsBits.ManageMessages)) {
+      return interaction.reply({ content: "Wolfie needs the **Manage Messages** permission in this channel.", flags: MessageFlags.Ephemeral });
+    }
+    const amount = interaction.options.getInteger("amount", true);
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    try {
+      let deletedCount = 0;
+      if (amount === 1) {
+        const latest = await interaction.channel.messages.fetch({ limit: 1 });
+        const message = latest.first();
+        if (message && message.id !== interaction.id) {
+          await message.delete();
+          deletedCount = 1;
+        }
+      } else {
+        const deleted = await interaction.channel.bulkDelete(amount, true);
+        deletedCount = deleted.size;
+      }
+      return interaction.editReply({
+        content: deletedCount
+          ? "🧹 Successfully deleted **" + deletedCount + "** message" + (deletedCount === 1 ? "" : "s") + ". Messages older than 14 days cannot be bulk-deleted."
+          : "No eligible messages were found to delete. Messages older than 14 days cannot be bulk-deleted."
+      });
+    } catch (error) {
+      console.error("[Wolfie Max] Purge failed:", error);
+      return interaction.editReply({ content: "I couldn't purge messages. Check my **Manage Messages** permission and try again." });
+    }
   }
 
   if (interaction.commandName === "modlog") {
