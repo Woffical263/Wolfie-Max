@@ -44,6 +44,11 @@ const commands = [
     .addStringOption(option => option.setName("fact").setDescription("The fact to remember").setRequired(false).setMaxLength(500))
     .addIntegerOption(option => option.setName("memory_id").setDescription("The ID of the fact to forget").setRequired(false).setMinValue(1)),
   new SlashCommandBuilder()
+    .setName("purge")
+    .setDescription("Delete a number of recent messages from this channel")
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
+    .addIntegerOption(option => option.setName("amount").setDescription("Number of messages to delete (1-100)").setRequired(true).setMinValue(1).setMaxValue(100)),
+  new SlashCommandBuilder()
     .setName("modlog")
     .setDescription("Configure Wolfie Max's moderation action log")
     .addBooleanOption(option => option.setName("enabled").setDescription("Enable or disable moderation logs").setRequired(true))
