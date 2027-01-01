@@ -393,9 +393,10 @@ async function getApiHealth() {
   add("Tavily search", Boolean(process.env.TAVILY_API_KEY),
     "https://api.tavily.com/usage",
     process.env.TAVILY_API_KEY ? { Authorization: "Bearer " + process.env.TAVILY_API_KEY } : {});
-  // Serper has no documented, credit-free key health endpoint. A search request
-  // would consume usage, so report configuration without sending one.
-  add("Serper search", Boolean(process.env.SERPER_API_KEY), null, {});
+  // Public Serper health endpoint: checks service reachability without a search
+  // query or API key. It does not validate the configured SERPER_API_KEY.
+  add("Serper search", Boolean(process.env.SERPER_API_KEY),
+    "https://api.serper.dev/health", {});
   add("Wikipedia fallback", true,
     "https://en.wikipedia.org/w/api.php?action=query&meta=siteinfo&format=json",
     { Accept: "application/json", "User-Agent": "WolfieMaxDiscordBot/1.0 (API health check)" });
@@ -417,7 +418,9 @@ function formatApiHealthField(item) {
   const timing = Number.isFinite(item.latency) ? " · " + item.latency + " ms" : "";
   return {
     name: (labels[item.status] || "⚪ Unknown") + " · " + item.name + timing,
-    value: item.detail || "Health endpoint responded successfully.",
+    value: item.detail || (item.name === "Serper search"
+      ? "Public service health only; SERPER_API_KEY was not tested."
+      : "Health endpoint responded successfully."),
     inline: false
   };
 }
