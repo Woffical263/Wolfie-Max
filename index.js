@@ -2072,9 +2072,11 @@ client.on(Events.InteractionCreate, async interaction => {
     const settings = getSettings(interaction.guildId);
     const minXP = interaction.options.getInteger("min_xp");
     const maxXP = interaction.options.getInteger("max_xp");
-    if (minXP !== null) settings.xpMin = minXP;
-    if (maxXP !== null) settings.xpMax = maxXP;
-    if (settings.xpMin > settings.xpMax) return interaction.reply({ content: "Minimum XP cannot be higher than maximum XP.", flags: MessageFlags.Ephemeral });
+    const nextMinXP = minXP !== null ? minXP : settings.xpMin;
+    const nextMaxXP = maxXP !== null ? maxXP : settings.xpMax;
+    if (nextMinXP > nextMaxXP) return interaction.reply({ content: "Minimum XP cannot be higher than maximum XP.", flags: MessageFlags.Ephemeral });
+    settings.xpMin = nextMinXP;
+    settings.xpMax = nextMaxXP;
     settings.xpEnabled = interaction.options.getBoolean("enabled", true);
     const cooldown = interaction.options.getInteger("cooldown");
     const announce = interaction.options.getBoolean("announce");
