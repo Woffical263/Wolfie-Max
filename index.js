@@ -188,6 +188,16 @@ function getXPProfile(guildId, userId) {
 }
 function getLevelFromXP(xp) { return Math.floor(Math.sqrt(Math.max(0, xp) / 100)); }
 function getXPForLevel(level) { return level * level * 100; }
+function getXPProgress(xp) {
+  const level = getLevelFromXP(xp);
+  const currentLevelXP = getXPForLevel(level);
+  const nextLevelXP = getXPForLevel(level + 1);
+  const earnedInLevel = Math.max(0, xp - currentLevelXP);
+  const neededForLevel = Math.max(1, nextLevelXP - currentLevelXP);
+  const percent = Math.min(100, Math.floor(earnedInLevel / neededForLevel * 100));
+  const filled = Math.floor(percent / 10);
+  return { level, earnedInLevel, neededForLevel, percent, bar: "▰".repeat(filled) + "▱".repeat(10 - filled) };
+}
 function awardMessageXP(message, settings) {
   if (!settings.xpEnabled || message.content.trim().length < 5) return;
   const profile = getXPProfile(message.guild.id, message.author.id);
@@ -204,8 +214,23 @@ function awardMessageXP(message, settings) {
     ? message.guild.channels.cache.get(settings.xpAnnounceChannelId)
     : message.channel;
   if (!targetChannel?.isTextBased() || !targetChannel.send) return;
+  const progress = getXPProgress(profile.xp);
+  const announcement = new EmbedBuilder()
+    .setColor(0x4c9fe8)
+    .setAuthor({ name: "LEVEL UP!" })
+    .setTitle(message.member?.displayName || message.author.username)
+    .setThumbnail(message.author.displayAvatarURL({ size: 256 }))
+    .setDescription("Congratulations <@" + message.author.id + ">! Your activity is paying off.")
+    .addFields(
+      { name: "New level", value: "**" + oldLevel + " → " + newLevel + "**", inline: true },
+      { name: "Total XP", value: "**" + profile.xp.toLocaleString() + "**", inline: true },
+      { name: "Next level progress", value: progress.bar + " **" + progress.percent + "%**\n" + progress.earnedInLevel.toLocaleString() + " / " + progress.neededForLevel.toLocaleString() + " XP", inline: false }
+    )
+    .setFooter({ text: message.guild.name + " • Keep participating to level up again!" })
+    .setTimestamp();
   targetChannel.send({
-    content: "🎉 <@" + message.author.id + "> reached **Level " + newLevel + "**! Keep it up!",
+    content: "🎉 <@" + message.author.id + "> leveled up!",
+    embeds: [announcement],
     allowedMentions: { users: [message.author.id], parse: [] }
   }).catch(error => console.warn("[Wolfie Max] Level-up announcement failed:", error.message));
 }
@@ -2060,14 +2085,29 @@ client.on(Events.InteractionCreate, async interaction => {
 
   if (interaction.commandName === "leaderboard") {
     if (!interaction.guild) return interaction.reply({ content: "The XP leaderboard is available in servers only.", flags: MessageFlags.Ephemeral });
-    const top = Object.entries(xpData[interaction.guildId] || {})
-      .filter(([, p]) => p.xp > 0).sort((a, b) => b[1].xp - a[1].xp).slice(0, 10);
-    if (!top.length) return interaction.reply({ content: "Nobody has earned XP yet. Start chatting to appear on the leaderboard!", flags: MessageFlags.Ephemeral });
-    const lines = top.map(([id, p], i) => {
-      const medal = ["🥇", "🥈", "🥉"][i] || "**" + (i + 1) + ".**";
-      return medal + " <@" + id + "> — **Level " + getLevelFromXP(p.xp) + "** · " + p.xp.toLocaleString() + " XP";
+    const entries = Object.entries(xpData[interaction.guildId] || {})
+      .filter(([, profile]) => Number.isFinite(profile.xp) && profile.xp > 0)
+      .sort((a, b) => b[1].xp - a[1].xp);
+    if (!entries.length) return interaction.reply({ content: "Nobody has earned XP yet. Start chatting to appear on the leaderboard!", flags: MessageFlags.Ephemeral });
+    const top = entries.slice(0, 10);
+    const lines = top.map(([userId, profile], index) => {
+      const progress = getXPProgress(profile.xp);
+      const place = ["🥇", "🥈", "🥉"][index] || "**#" + (index + 1) + "**";
+      return place + " <@" + userId + ">\n　Level **" + progress.level + "** · **" + profile.xp.toLocaleString() + " XP**\n　" + progress.bar + " " + progress.percent + "%";
     });
-    return interaction.reply({ embeds: [new EmbedBuilder().setColor(0xf1c40f).setTitle("🏆 Server XP Leaderboard").setDescription(lines.join("\n"))] });
+    const ownIndex = entries.findIndex(([userId]) => userId === interaction.user.id);
+    const footer = ownIndex >= 0
+      ? "Your position: #" + (ownIndex + 1) + " of " + entries.length + " • Server XP"
+      : entries.length + " members ranked • Server XP";
+    const embed = new EmbedBuilder()
+      .setColor(0xf1c40f)
+      .setTitle("🏆 " + interaction.guild.name + " • XP Leaderboard")
+      .setDescription(lines.join("\n\n"))
+      .setFooter({ text: footer })
+      .setTimestamp();
+    const first = await interaction.guild.members.fetch(top[0][0]).catch(() => null);
+    if (first) embed.setThumbnail(first.user.displayAvatarURL({ size: 256 }));
+    return interaction.reply({ embeds: [embed] });
   }
 
   if (interaction.commandName === "globalleaderboard") {
@@ -2077,17 +2117,25 @@ client.on(Events.InteractionCreate, async interaction => {
       const profiles = xpData[guild.id] || {};
       for (const [userId, profile] of Object.entries(profiles)) {
         if (!Number.isFinite(profile.xp) || profile.xp <= 0) continue;
-        const current = totals.get(userId) || 0;
-        totals.set(userId, current + profile.xp);
+        totals.set(userId, (totals.get(userId) || 0) + profile.xp);
       }
     }
-    const top = [...totals.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
-    if (!top.length) return interaction.reply({ content: "Nobody has earned XP yet across Wolfie's servers.", flags: MessageFlags.Ephemeral });
+    const entries = [...totals.entries()].sort((a, b) => b[1] - a[1]);
+    if (!entries.length) return interaction.reply({ content: "Nobody has earned XP yet across Wolfie's servers.", flags: MessageFlags.Ephemeral });
+    const top = entries.slice(0, 10);
     const lines = top.map(([userId, xp], index) => {
-      const medal = ["🥇", "🥈", "🥉"][index] || "**" + (index + 1) + ".**";
-      return medal + " <@" + userId + "> — **Level " + getLevelFromXP(xp) + "** · " + xp.toLocaleString() + " universal XP";
+      const progress = getXPProgress(xp);
+      const place = ["🥇", "🥈", "🥉"][index] || "**#" + (index + 1) + "**";
+      return place + " <@" + userId + ">\n　Level **" + progress.level + "** · **" + xp.toLocaleString() + " universal XP**\n　" + progress.bar + " " + progress.percent + "%";
     });
-    return interaction.reply({ embeds: [new EmbedBuilder().setColor(0x2ecc71).setTitle("🌐 Universal XP Leaderboard").setDescription(lines.join("\n")).setFooter({ text: "Combined XP from servers Wolfie Max is currently in." })] });
+    const ownIndex = entries.findIndex(([userId]) => userId === interaction.user.id);
+    const embed = new EmbedBuilder()
+      .setColor(0x2ecc71)
+      .setTitle("🌐 Universal XP Leaderboard")
+      .setDescription(lines.join("\n\n"))
+      .setFooter({ text: (ownIndex >= 0 ? "Your global position: #" + (ownIndex + 1) + " of " + entries.length : entries.length + " members ranked") + " • Combined XP across Wolfie's servers" })
+      .setTimestamp();
+    return interaction.reply({ embeds: [embed] });
   }
 
   if (interaction.commandName === "xpconfig") {
