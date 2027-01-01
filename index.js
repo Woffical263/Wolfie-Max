@@ -1607,7 +1607,7 @@ async function getAIReply(guildId, userId, prompt, channel = null) {
     task: () => getAIReplyNow(guildId, userId, cleanPrompt, channel)
   });
   if (result.blocked) return { text: "", blocked: true, reason: result.reason, retryAfterMs: result.retryAfterMs };
-  const normalized = String(result.value?.text || "").replace(/\\s+/g, " ").trim().toLowerCase();
+  const normalized = String(result.value?.text || "").replace(/\s+/g, " ").trim().toLowerCase();
   if (guildId && normalized) {
     const now = Date.now();
     const recent = (recentAIResponses.get(guildId) || []).filter(item => now - item.at < 60000);
@@ -1961,8 +1961,8 @@ async function handleVoiceTranscript({ guild, userId, displayName, transcript })
     task: () => askAI(messages)
   });
   if (guarded.blocked) return null;
-  const answer = String(guarded.value?.text || "").replace(/[*_#>|]/g, "").replace(/https?:\\/\\/\\S+/g, "").trim().slice(0, 650);
-  const normalized = answer.replace(/\\s+/g, " ").trim().toLowerCase();
+  const answer = String(guarded.value?.text || "").replace(/[*_#>|]/g, "").replace(/https?:\/\/\S+/g, "").trim().slice(0, 650);
+  const normalized = answer.replace(/\s+/g, " ").trim().toLowerCase();
   if (normalized) {
     const recent = (recentAIResponses.get(guild.id) || []).filter(item => Date.now() - item.at < 60000);
     if (recent.some(item => item.text === normalized)) return null;
