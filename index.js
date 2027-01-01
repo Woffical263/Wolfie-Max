@@ -279,6 +279,10 @@ const commands = [
     .addSubcommand(sub => sub.setName("stop").setDescription("Stop playback and clear the queue"))
     .addSubcommand(sub => sub.setName("queue").setDescription("Show the current track and upcoming uploads")),
   new SlashCommandBuilder()
+    .setName("connect4")
+    .setDescription("Play Connect 4 against Wolfie or challenge another member")
+    .addUserOption(option => option.setName("opponent").setDescription("Challenge another server member (optional)").setRequired(false)),
+  new SlashCommandBuilder()
     .setName("tictactoe")
     .setDescription("Play Tic-Tac-Toe against Wolfie or another member")
     .addUserOption(option => option.setName("opponent").setDescription("Challenge another server member (optional)").setRequired(false)),
