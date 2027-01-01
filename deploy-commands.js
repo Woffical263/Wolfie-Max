@@ -56,6 +56,9 @@ const commands = [
     .setName("leaderboard")
     .setDescription("View the server XP leaderboard"),
   new SlashCommandBuilder()
+    .setName("globalleaderboard")
+    .setDescription("View the combined XP leaderboard across Wolfie's servers"),
+  new SlashCommandBuilder()
     .setName("xpconfig")
     .setDescription("Configure the server XP system")
     .addBooleanOption(option => option.setName("enabled").setDescription("Enable or disable XP").setRequired(true))
