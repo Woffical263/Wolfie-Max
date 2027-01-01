@@ -79,6 +79,15 @@ const commands = [
     .addSubcommand(sub => sub.setName("stop").setDescription("Stop playback and clear the queue"))
     .addSubcommand(sub => sub.setName("queue").setDescription("Show the current track and upcoming uploads")),
   new SlashCommandBuilder()
+    .setName("rps")
+    .setDescription("Play Rock Paper Scissors against Wolfie Max")
+    .addStringOption(option => option.setName("choice").setDescription("Choose your move").setRequired(true)
+      .addChoices(
+        { name: "🪨 Rock", value: "rock" },
+        { name: "📄 Paper", value: "paper" },
+        { name: "✂️ Scissors", value: "scissors" }
+      )),
+  new SlashCommandBuilder()
     .setName("status")
     .setDescription("Show Wolfie Max service configuration and runtime status"),
   new SlashCommandBuilder()
