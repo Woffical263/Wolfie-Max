@@ -290,6 +290,31 @@ function getSettings(guildId) {
   return guildSettings.get(guildId);
 }
 
+// Convert AI-style :shortcodes: into Discord-renderable emoji before sending.
+function resolveEmojiShortcodes(text, guild = null) {
+  const customByName = new Map();
+  for (const emoji of guild?.emojis?.cache?.values?.() || []) {
+    if (emoji.available === false) continue;
+    customByName.set(emoji.name.toLowerCase(), "<" + (emoji.animated ? "a" : "") + ":" + emoji.name + ":" + emoji.id + ">");
+  }
+
+  // Common Unicode aliases are handled too; server custom emojis take priority.
+  const unicodeAliases = {
+    smile: "😄", grin: "😁", joy: "😂", laughing: "😆", rofl: "🤣",
+    wink: "😉", blush: "😊", heart: "❤️", blue_heart: "💙", green_heart: "💚",
+    red_heart: "❤️", thumbs_up: "👍", thumbsup: "👍", thumbs_down: "👎",
+    fire: "🔥", sob: "😭", cry: "😢", thinking: "🤔", thinking_face: "🤔",
+    eyes: "👀", tada: "🎉", tadaa: "🎉", wave: "👋", pray: "🙏",
+    check: "✅", x: "❌", warning: "⚠️", star: "⭐", rocket: "🚀",
+    skull: "💀", clown: "🤡", sparkles: "✨", 100: "💯"
+  };
+
+  return String(text || "").replace(/(?<![<\\w:]):([A-Za-z0-9_]{2,32}):(?![\\w:])/g, (match, name) => {
+    const key = name.toLowerCase();
+    return customByName.get(key) || unicodeAliases[key] || match;
+  });
+}
+
 function splitMessage(text, limit = 1900) {
   const chunks = [];
   let remaining = text;
@@ -1453,7 +1478,7 @@ function formatDiscordTables(text) {
 }
 
 async function sendFormattedReply(target, guildId, text) {
-  text = formatDiscordTables(text);
+  text = resolveEmojiShortcodes(formatDiscordTables(text), guildId ? client.guilds.cache.get(guildId) : null);
   const mode = guildId ? getSettings(guildId).outputMode : "auto";
   const settings = guildId ? getSettings(guildId) : null;
   const suppressLinkEmbeds = settings && (settings.linkPreviewMode === "hide" || (settings.linkPreviewMode !== "show" && settings.responseLength === "short"));
@@ -2393,7 +2418,7 @@ client.on(Events.InteractionCreate, async interaction => {
     const member = interaction.guild ? await interaction.guild.members.fetch(interaction.user.id) : null;
     const result = await processUserRequest(interaction.channel, interaction.guild, interaction.user.id, prompt, member, interaction.channel);
     const mode = interaction.guildId ? getSettings(interaction.guildId).outputMode : "auto";
-    const formattedText = formatDiscordTables(result.text);
+    const formattedText = resolveEmojiShortcodes(formatDiscordTables(result.text), interaction.guild);
     const chunks = splitMessage(formattedText, mode === "embeds" ? 4000 : 1900);
     if (mode === "embeds") {
       await interaction.editReply({ embeds: [new EmbedBuilder().setColor(0x3498db).setDescription(chunks[0] || "No response.")] });
