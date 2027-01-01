@@ -41,7 +41,11 @@ async function requestProvider(provider, messages) {
     });
 
     if (!response.ok) {
-      const error = new Error(`${provider.name} returned HTTP ${response.status}`);
+      let detail = "";
+      try {
+        detail = (await response.text()).replace(/\s+/g, " ").trim().slice(0, 400);
+      } catch {}
+      const error = new Error(`${provider.name} returned HTTP ${response.status}${detail ? ": " + detail : ""}`);
       error.status = response.status;
       error.retryable = RETRYABLE_STATUS.has(response.status);
       throw error;
