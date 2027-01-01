@@ -78,7 +78,6 @@ function playBotMove(gameId) {
 }
 
 function renderPayload(game, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle) {
-  const marks = { X: "❌", O: "⭕" };
   const rows = [];
 
   for (let row = 0; row < 3; row++) {
@@ -97,7 +96,7 @@ function renderPayload(game, EmbedBuilder, ActionRowBuilder, ButtonBuilder, Butt
 
       buttons.push(new ButtonBuilder()
         .setCustomId("wolfttt:" + game.id + ":" + cell)
-        .setLabel(mark ? marks[mark] : "—")
+        .setLabel(mark || String(cell + 1))
         .setStyle(style)
         .setDisabled(Boolean(mark) || game.status !== "playing"));
     }
@@ -109,18 +108,17 @@ function renderPayload(game, EmbedBuilder, ActionRowBuilder, ButtonBuilder, Butt
     const winnerName = game.winnerId === game.player1Id ? game.player1Name : game.player2Name;
     statusLine = "🏆 **" + winnerName + " wins!**";
   } else if (game.status === "draw") {
-    statusLine = "🤝 **It's a draw!**";
+    statusLine = "🤝 **Draw game**";
   } else {
     const isPlayerOne = game.currentPlayerId === game.player1Id;
     const currentName = isPlayerOne ? game.player1Name : game.player2Name;
-    const currentMark = isPlayerOne ? "❌" : "⭕";
-    statusLine = "🎯 **" + currentName + "'s turn** · " + currentMark;
+    const currentMark = isPlayerOne ? "X" : "O";
+    statusLine = "▶ **" + currentName + "'s turn (" + currentMark + ")**";
   }
 
   const content = [
-    "## ⭕ Tic-Tac-Toe",
-    "❌ **" + game.player1Name + "**  vs  ⭕ **" + game.player2Name + "**",
-    "",
+    "**TIC-TAC-TOE**",
+    "X · " + game.player1Name + "    O · " + game.player2Name,
     statusLine
   ].join("\n");
 
