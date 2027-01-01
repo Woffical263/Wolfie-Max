@@ -136,6 +136,11 @@ function loadSettings() {
         smartModBurstWindow: Number.isInteger(settings.smartModBurstWindow) ? Math.min(30, Math.max(5, settings.smartModBurstWindow)) : 10,
         smartModMentionThreshold: Number.isInteger(settings.smartModMentionThreshold) ? Math.min(20, Math.max(2, settings.smartModMentionThreshold)) : 6,
         smartModCooldown: Number.isInteger(settings.smartModCooldown) ? Math.min(600, Math.max(30, settings.smartModCooldown)) : 120,
+        welcomeEnabled: settings.welcomeEnabled === true,
+        welcomeChannelId: typeof settings.welcomeChannelId === "string" ? settings.welcomeChannelId : null,
+        welcomeMessage: typeof settings.welcomeMessage === "string" ? settings.welcomeMessage.slice(0, 1800) : "Welcome {user} to **{server}**! You're member **#{memberCount}**.",
+        welcomeInstructions: typeof settings.welcomeInstructions === "string" ? settings.welcomeInstructions.slice(0, 800) : "",
+        welcomeAutoRoleId: typeof settings.welcomeAutoRoleId === "string" ? settings.welcomeAutoRoleId : null,
         serverContextEnabled: settings.serverContextEnabled !== false,
         requireConfirmations: settings.requireConfirmations !== false
       });
@@ -196,7 +201,7 @@ function hasServerManagerAccess(interaction) {
 }
 
 function getSettings(guildId) {
-  if (!guildSettings.has(guildId)) guildSettings.set(guildId, { outputMode: "auto", autopilotChannelId: null, autopilotMode: "balanced", responseStyle: "natural", responseLength: "short", linkPreviewMode: "auto", personality: "friendly", customPersonality: "", modLogChannelId: null, smartModerationEnabled: true, smartModRespondInChannel: true, smartModRepeatedEnabled: true, smartModBurstEnabled: true, smartModMentionsEnabled: true, smartModRepeatThreshold: 4, smartModBurstThreshold: 8, smartModBurstWindow: 10, smartModMentionThreshold: 6, smartModCooldown: 120, serverContextEnabled: true, requireConfirmations: true });
+  if (!guildSettings.has(guildId)) guildSettings.set(guildId, { outputMode: "auto", autopilotChannelId: null, autopilotMode: "balanced", responseStyle: "natural", responseLength: "short", linkPreviewMode: "auto", personality: "friendly", customPersonality: "", modLogChannelId: null, smartModerationEnabled: true, smartModRespondInChannel: true, smartModRepeatedEnabled: true, smartModBurstEnabled: true, smartModMentionsEnabled: true, smartModRepeatThreshold: 4, smartModBurstThreshold: 8, smartModBurstWindow: 10, smartModMentionThreshold: 6, smartModCooldown: 120, welcomeEnabled: false, welcomeChannelId: null, welcomeMessage: "Welcome {user} to **{server}**! You're member **#{memberCount}**.", welcomeInstructions: "", welcomeAutoRoleId: null, serverContextEnabled: true, requireConfirmations: true });
   return guildSettings.get(guildId);
 }
 
@@ -258,6 +263,16 @@ const commands = [
     
     .addBooleanOption(option => option.setName("enabled").setDescription("Enable or disable moderation logs").setRequired(true))
     .addChannelOption(option => option.setName("channel").setDescription("Text channel for moderation logs").setRequired(false).addChannelTypes(ChannelType.GuildText)),
+  new SlashCommandBuilder()
+    .setName("welcome")
+    .setDescription("Configure server welcome messages and automatic roles")
+    .addSubcommand(sub => sub.setName("setup").setDescription("Set up the welcome message")
+      .addChannelOption(option => option.setName("channel").setDescription("Text channel for welcome messages").setRequired(true).addChannelTypes(ChannelType.GuildText))
+      .addStringOption(option => option.setName("message").setDescription("Welcome text; supports {user}, {username}, {server}, {memberCount}").setRequired(true).setMaxLength(1800))
+      .addRoleOption(option => option.setName("autorole").setDescription("Optional role to give new members").setRequired(false))
+      .addStringOption(option => option.setName("instructions").setDescription("Optional onboarding instructions appended to the welcome").setRequired(false).setMaxLength(800)))
+    .addSubcommand(sub => sub.setName("test").setDescription("Send a preview of the current welcome message"))
+    .addSubcommand(sub => sub.setName("disable").setDescription("Disable welcome messages and automatic role assignment")),
   new SlashCommandBuilder()
     .setName("smartmod")
     .setDescription("Configure review-only smart moderation alerts")
@@ -341,7 +356,7 @@ const commands = [
 ].map(command => command.toJSON());
 
 const client = new Client({
-  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent, GatewayIntentBits.GuildVoiceStates]
+  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent, GatewayIntentBits.GuildVoiceStates, GatewayIntentBits.GuildMembers]
 });
 
 // Measure Discord slash/context-menu command execution and gateway health.
@@ -1946,6 +1961,45 @@ client.on(Events.InteractionCreate, async interaction => {
     return interaction.reply({ content: "Forgot server fact **#" + memoryId + "**.", flags: MessageFlags.Ephemeral });
   }
 
+  if (interaction.commandName === "welcome") {
+    if (!interaction.guild || !hasServerManagerAccess(interaction)) return interaction.reply({ content: "You need Manage Server permission to configure welcome messages.", flags: MessageFlags.Ephemeral });
+    const settings = getSettings(interaction.guildId);
+    const subcommand = interaction.options.getSubcommand();
+    if (subcommand === "disable") {
+      settings.welcomeEnabled = false;
+      settings.welcomeAutoRoleId = null;
+      saveSettings();
+      return interaction.reply({ content: "Welcome messages and automatic role assignment are disabled.", flags: MessageFlags.Ephemeral });
+    }
+    if (subcommand === "setup") {
+      const channel = interaction.options.getChannel("channel", true);
+      const role = interaction.options.getRole("autorole");
+      settings.welcomeChannelId = channel.id;
+      settings.welcomeMessage = interaction.options.getString("message", true).slice(0, 1800);
+      settings.welcomeInstructions = interaction.options.getString("instructions") || "";
+      settings.welcomeAutoRoleId = role?.id || null;
+      settings.welcomeEnabled = true;
+      saveSettings();
+      return interaction.reply({
+        content: "Welcome system enabled in " + channel.toString() + ".\nAutomatic role: " + (role ? role.toString() : "off") + "\nPlaceholders: {user}, {username}, {server}, {memberCount}. Use /welcome test to preview it.",
+        flags: MessageFlags.Ephemeral
+      });
+    }
+    if (subcommand === "test") {
+      if (!settings.welcomeEnabled || !settings.welcomeChannelId) return interaction.reply({ content: "Set up the welcome system first with /welcome setup.", flags: MessageFlags.Ephemeral });
+      const channel = await interaction.guild.channels.fetch(settings.welcomeChannelId).catch(() => null);
+      if (!channel?.isTextBased() || !channel.send) return interaction.reply({ content: "The configured welcome channel is missing or cannot receive messages. Run /welcome setup again.", flags: MessageFlags.Ephemeral });
+      const preview = settings.welcomeMessage
+        .replace(/\{user\}/gi, "<@" + interaction.user.id + ">")
+        .replace(/\{username\}/gi, interaction.user.username)
+        .replace(/\{server\}/gi, interaction.guild.name)
+        .replace(/\{memberCount\}/gi, String(interaction.guild.memberCount));
+      const content = [preview, settings.welcomeInstructions].filter(Boolean).join("\n\n");
+      await channel.send({ content, allowedMentions: { users: [interaction.user.id], parse: [] } });
+      return interaction.reply({ content: "Welcome preview sent to " + channel.toString() + ".", flags: MessageFlags.Ephemeral });
+    }
+  }
+
   if (interaction.commandName === "smartmod") {
     if (!interaction.guild || !hasServerManagerAccess(interaction)) return interaction.reply({ content: "You need Manage Server permission to configure smart moderation.", flags: MessageFlags.Ephemeral });
     const settings = getSettings(interaction.guildId);
@@ -2199,6 +2253,38 @@ async function detectRepeatedMessageSpam(message) {
   if (recent.length < settings.smartModRepeatThreshold) return;
   await alert("repeated-message spam", "Repeated message count: " + recent.length + " within 15 seconds.");
 }
+
+client.on(Events.GuildMemberAdd, async member => {
+  const settings = getSettings(member.guild.id);
+  if (!settings.welcomeEnabled) return;
+
+  if (settings.welcomeAutoRoleId) {
+    const role = member.guild.roles.cache.get(settings.welcomeAutoRoleId)
+      || await member.guild.roles.fetch(settings.welcomeAutoRoleId).catch(() => null);
+    if (!role) {
+      console.warn("[Wolfie Max] Welcome auto-role is missing in guild " + member.guild.id);
+    } else if (!role.editable) {
+      console.warn("[Wolfie Max] Cannot assign welcome auto-role " + role.id + " in guild " + member.guild.id + "; check Manage Roles and role hierarchy.");
+    } else {
+      await member.roles.add(role, "Wolfie Max welcome auto-role").catch(error => console.warn("[Wolfie Max] Welcome auto-role assignment failed:", error.message));
+    }
+  }
+
+  if (!settings.welcomeChannelId) return;
+  const channel = await member.guild.channels.fetch(settings.welcomeChannelId).catch(() => null);
+  if (!channel?.isTextBased() || !channel.send) {
+    console.warn("[Wolfie Max] Welcome channel is missing or cannot receive messages in guild " + member.guild.id);
+    return;
+  }
+  const welcomeText = settings.welcomeMessage
+    .replace(/\{user\}/gi, member.toString())
+    .replace(/\{username\}/gi, member.user.username)
+    .replace(/\{server\}/gi, member.guild.name)
+    .replace(/\{memberCount\}/gi, String(member.guild.memberCount));
+  const content = [welcomeText, settings.welcomeInstructions].filter(Boolean).join("\n\n");
+  await channel.send({ content, allowedMentions: { users: [member.id], parse: [] } })
+    .catch(error => console.warn("[Wolfie Max] Welcome message failed:", error.message));
+});
 
 client.on(Events.MessageCreate, async message => {
   if (!message.guild || message.author.bot || !message.content.trim()) return;
