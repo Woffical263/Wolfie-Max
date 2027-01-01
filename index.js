@@ -948,6 +948,7 @@ async function shouldAutopilotReply(message) {
 
 async function processUserRequest(target, guild, userId, prompt, member, currentChannel, options = {}) {
   const key = guild ? guild.id + ":" + userId : null;
+  if (String(prompt || "").trim().length === 1 && !(key && pendingActions.has(key))) return { text: "", ignored: true };
   if (key && pendingActions.has(key) && !options.skipPending) {
     const pending = pendingActions.get(key);
     if (Date.now() > pending.expiresAt) pendingActions.delete(key);
@@ -2834,6 +2835,7 @@ client.on(Events.MessageCreate, async message => {
   }
   if (!prompt && !hasPendingConfirmation && !mentioned && !addressedByName) return;
   if (!prompt && (mentioned || addressedByName)) prompt = "You were addressed. Briefly ask what the user needs help with.";
+  if (prompt.trim().length === 1 && !hasPendingConfirmation) return;
 
   try {
     if (!directlyAddressed) {
