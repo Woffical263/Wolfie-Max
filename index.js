@@ -416,7 +416,7 @@ function formatApiHealthLine(item) {
   };
   const timing = Number.isFinite(item.latency) ? " · " + item.latency + " ms" : "";
   return (labels[item.status] || "⚪ Unknown") + " **" + item.name + "**" + timing +
-    (item.detail ? "\\n> " + item.detail : "");
+    (item.detail ? "\n> " + item.detail : "");
 }
 
 const commands = [
@@ -2150,12 +2150,12 @@ client.on(Events.InteractionCreate, async interaction => {
       lines.push("**Shared context:** " + (getSettings(interaction.guildId).serverContextEnabled ? "Enabled" : "Disabled"));
     }
 
-    const checkedAt = new Date().toISOString().replace("T", " ").replace(/\\.\\d{3}Z$/, " UTC");
+    const checkedAt = new Date().toISOString().slice(0, 19).replace("T", " ") + " UTC";
     return interaction.editReply({
       embeds: [new EmbedBuilder()
         .setColor(0x3498db)
         .setTitle("Wolfie Max · Live system status")
-        .setDescription(lines.join("\\n"))
+        .setDescription(lines.join("\n"))
         .setFooter({ text: "Read-only health checks · Results cached for 10 minutes · Checked " + checkedAt })]
     });
   }  if (interaction.commandName === "personality") {
