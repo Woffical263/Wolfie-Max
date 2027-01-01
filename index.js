@@ -1606,7 +1606,15 @@ async function getAIReply(guildId, userId, prompt, channel = null) {
     prompt: cleanPrompt,
     task: () => getAIReplyNow(guildId, userId, cleanPrompt, channel)
   });
-  if (result.blocked) return { text: "", blocked: true, reason: result.reason, retryAfterMs: result.retryAfterMs };
+  if (result.blocked) {
+    if (result.reason === "too_short") return { text: "", ignored: true };
+    const seconds = Math.max(1, Math.ceil((result.retryAfterMs || 1000) / 1000));
+    return {
+      text: result.reason === "server_limit"
+        ? "This server has reached its AI request limit. Please try again in about " + seconds + " second(s)."
+        : "Please wait " + seconds + " second(s) before sending another AI request."
+    };
+  }
   const normalized = String(result.value?.text || "").replace(/\s+/g, " ").trim().toLowerCase();
   if (guildId && normalized) {
     const now = Date.now();
