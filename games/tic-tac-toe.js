@@ -61,8 +61,8 @@ function playMove(gameId, userId, cell) {
   const mark = userId === game.player1Id ? "X" : "O";
   game.board[cell] = mark;
   finishIfNeeded(game);
-  if (game.status === "playing") game.currentPlayerId = mark === "X" ? game.player2Id : game.player1Id;
-  return { ok: true, botMove: game.vsBot && game.currentPlayerId === null ? null : (game.vsBot && game.currentPlayerId === "WOLFIE" ? null : null) };
+  if (game.status === "playing") game.currentPlayerId = mark === "X" ? (game.vsBot ? "WOLFIE" : game.player2Id) : game.player1Id;
+  return { ok: true, botMove: game.vsBot && game.currentPlayerId === "WOLFIE" };
 }
 
 function playBotMove(gameId) {
