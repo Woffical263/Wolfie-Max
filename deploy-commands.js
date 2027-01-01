@@ -49,6 +49,22 @@ const commands = [
     .addBooleanOption(option => option.setName("enabled").setDescription("Enable or disable moderation logs").setRequired(true))
     .addChannelOption(option => option.setName("channel").setDescription("Text channel for moderation logs").setRequired(false).addChannelTypes(ChannelType.GuildText)),
   new SlashCommandBuilder()
+    .setName("rank")
+    .setDescription("View your or another member's XP and level")
+    .addUserOption(option => option.setName("user").setDescription("Member whose rank to view").setRequired(false)),
+  new SlashCommandBuilder()
+    .setName("leaderboard")
+    .setDescription("View the server XP leaderboard"),
+  new SlashCommandBuilder()
+    .setName("xpconfig")
+    .setDescription("Configure the server XP system")
+    .addBooleanOption(option => option.setName("enabled").setDescription("Enable or disable XP").setRequired(true))
+    .addIntegerOption(option => option.setName("min_xp").setDescription("Minimum XP per eligible message (5-25)").setMinValue(5).setMaxValue(25))
+    .addIntegerOption(option => option.setName("max_xp").setDescription("Maximum XP per eligible message (10-50)").setMinValue(10).setMaxValue(50))
+    .addIntegerOption(option => option.setName("cooldown").setDescription("Seconds between XP awards per member (30-300)").setMinValue(30).setMaxValue(300))
+    .addBooleanOption(option => option.setName("announce").setDescription("Announce when members level up"))
+    .addChannelOption(option => option.setName("channel").setDescription("Optional level-up announcement channel").addChannelTypes(ChannelType.GuildText)),
+  new SlashCommandBuilder()
     .setName("welcome")
     .setDescription("Configure server welcome messages and automatic roles")
     .addSubcommand(sub => sub.setName("setup").setDescription("Set up the welcome message")
