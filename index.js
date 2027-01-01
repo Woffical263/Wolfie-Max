@@ -1593,6 +1593,8 @@ async function getAIReplyNow(guildId, userId, prompt, channel = null) {
     ].slice(-MAX_HISTORY_MESSAGES));
   }
   return result;
+}
+
 const recentAIResponses = new Map();
 async function getAIReply(guildId, userId, prompt, channel = null) {
   const cleanPrompt = String(prompt || "").trim();
@@ -1614,8 +1616,6 @@ async function getAIReply(guildId, userId, prompt, channel = null) {
     recentAIResponses.set(guildId, recent.slice(-30));
   }
   return result.value;
-}
-
 }
 
 function formatDiscordTables(text) {
