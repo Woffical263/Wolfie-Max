@@ -12,7 +12,12 @@ const commands = [
   new SlashCommandBuilder()
     .setName("ai")
     .setDescription("Chat with Wolfie Max")
-    .addStringOption(option => option.setName("message").setDescription("What would you like to ask?").setRequired(true).setMaxLength(1800)),
+    .addStringOption(option => option.setName("message").setDescription("What would you like to ask?").setRequired(true).setMaxLength(1800))
+    .addBooleanOption(option => option.setName("ephemeral").setDescription("Only show the response to you (default: no)")),
+  new SlashCommandBuilder()
+    .setName("ping")
+    .setDescription("Check Wolfie's response time and Discord gateway latency")
+    .addBooleanOption(option => option.setName("ephemeral").setDescription("Only show the result to you (default: no)")),
   new SlashCommandBuilder()
     .setName("settings")
     .setDescription("Open the interactive Wolfie Max settings dashboard"),
@@ -56,13 +61,16 @@ const commands = [
   new SlashCommandBuilder()
     .setName("rank")
     .setDescription("View your or another member's XP and level")
-    .addUserOption(option => option.setName("user").setDescription("Member whose rank to view").setRequired(false)),
+    .addUserOption(option => option.setName("user").setDescription("Member whose rank to view").setRequired(false))
+    .addBooleanOption(option => option.setName("ephemeral").setDescription("Only show the result to you (default: no)")),
   new SlashCommandBuilder()
     .setName("leaderboard")
     .setDescription("View the server XP leaderboard"),
+    .addBooleanOption(option => option.setName("ephemeral").setDescription("Only show the result to you (default: no)")),
   new SlashCommandBuilder()
     .setName("globalleaderboard")
     .setDescription("View the combined XP leaderboard across Wolfie's servers"),
+    .addBooleanOption(option => option.setName("ephemeral").setDescription("Only show the result to you (default: no)")),
   new SlashCommandBuilder()
     .setName("xpconfig")
     .setDescription("Configure the server XP system")
@@ -142,9 +150,11 @@ const commands = [
         { name: "📄 Paper", value: "paper" },
         { name: "✂️ Scissors", value: "scissors" }
       )),
+    .addBooleanOption(option => option.setName("ephemeral").setDescription("Only show the result to you (default: no)")),
   new SlashCommandBuilder()
     .setName("status")
     .setDescription("Show Wolfie Max service configuration and runtime status"),
+    .addBooleanOption(option => option.setName("ephemeral").setDescription("Only show the result to you (default: no)")),
   new SlashCommandBuilder()
     .setName("bypass")
     .setDescription("Manage the server Manage Server permission bypass list")
