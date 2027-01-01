@@ -1,7 +1,7 @@
 const USER_COOLDOWN_MS = 3000;
 const SERVER_WINDOW_MS = 60_000;
 const SERVER_LIMIT = 18;
-const MAX_CONCURRENT_PER_SERVER = 3;
+const MAX_CONCURRENT_PER_SERVER = 4;
 
 const userLastAccepted = new Map();
 const serverAccepted = new Map();
