@@ -2,7 +2,16 @@ const TAVILY_ENDPOINT = "https://api.tavily.com/search";
 const SERPER_ENDPOINT = "https://google.serper.dev/search";
 
 function getWebSearchQuery(prompt) {
-  const text = String(prompt || "").trim();
+  let text = String(prompt || "").trim();
+  if (!text) return null;
+
+  // When a member replies to Wolfie, only their new reply should drive
+  // search detection. The quoted bot message may contain words like
+  // "current" or "latest" that would otherwise trigger an unrelated search.
+  const replyMarker = /\n\nTheir reply:\s*/i;
+  if (replyMarker.test(text)) {
+    text = text.split(replyMarker).pop().trim();
+  }
   if (!text) return null;
 
   const explicitSearch = /\b(search(?:\s+the)?\s+web|web\s+search|look\s+(?:it\s+)?up|look\s+online|find\s+online|search\s+online|google)\b/i.test(text);
