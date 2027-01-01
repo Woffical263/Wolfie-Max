@@ -50,8 +50,17 @@ const commands = [
     .addChannelOption(option => option.setName("channel").setDescription("Text channel for moderation logs").setRequired(false).addChannelTypes(ChannelType.GuildText)),
   new SlashCommandBuilder()
     .setName("smartmod")
-    .setDescription("Enable or disable review-only smart moderation alerts")
-    .addBooleanOption(option => option.setName("enabled").setDescription("Whether smart moderation alerts are enabled").setRequired(true)),
+    .setDescription("Configure review-only smart moderation alerts")
+    .addBooleanOption(option => option.setName("enabled").setDescription("Enable or disable smart moderation").setRequired(true))
+    .addBooleanOption(option => option.setName("respond").setDescription("Have Wolfie post a warning in the triggering channel"))
+    .addBooleanOption(option => option.setName("repeated").setDescription("Detect repeated identical messages"))
+    .addBooleanOption(option => option.setName("bursts").setDescription("Detect rapid message bursts"))
+    .addBooleanOption(option => option.setName("mentions").setDescription("Detect mass user mentions"))
+    .addIntegerOption(option => option.setName("repeat_count").setDescription("Repeated messages needed to alert (3-10)").setMinValue(3).setMaxValue(10))
+    .addIntegerOption(option => option.setName("burst_count").setDescription("Messages needed for a burst alert (4-20)").setMinValue(4).setMaxValue(20))
+    .addIntegerOption(option => option.setName("burst_seconds").setDescription("Time window for burst detection (5-30 seconds)").setMinValue(5).setMaxValue(30))
+    .addIntegerOption(option => option.setName("mention_count").setDescription("Distinct mentions needed to alert (2-20)").setMinValue(2).setMaxValue(20))
+    .addIntegerOption(option => option.setName("cooldown").setDescription("Alert cooldown per member and alert type (30-600 seconds)").setMinValue(30).setMaxValue(600)),
   new SlashCommandBuilder()
     .setName("voice")
     .setDescription("Talk with Wolfie Max in a voice channel")
