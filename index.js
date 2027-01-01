@@ -2256,7 +2256,7 @@ client.on(Events.InteractionCreate, async interaction => {
       if (amount === 1) {
         const latest = await interaction.channel.messages.fetch({ limit: 1 });
         const message = latest.first();
-        if (message && message.id !== interaction.id) {
+        if (message) {
           await message.delete();
           deletedCount = 1;
         }
