@@ -127,6 +127,15 @@ function loadSettings() {
         customPersonality: typeof settings.customPersonality === "string" ? settings.customPersonality.slice(0, 1000) : "",
         modLogChannelId: typeof settings.modLogChannelId === "string" ? settings.modLogChannelId : null,
         smartModerationEnabled: settings.smartModerationEnabled !== false,
+        smartModRespondInChannel: settings.smartModRespondInChannel !== false,
+        smartModRepeatedEnabled: settings.smartModRepeatedEnabled !== false,
+        smartModBurstEnabled: settings.smartModBurstEnabled !== false,
+        smartModMentionsEnabled: settings.smartModMentionsEnabled !== false,
+        smartModRepeatThreshold: Number.isInteger(settings.smartModRepeatThreshold) ? Math.min(10, Math.max(3, settings.smartModRepeatThreshold)) : 4,
+        smartModBurstThreshold: Number.isInteger(settings.smartModBurstThreshold) ? Math.min(20, Math.max(4, settings.smartModBurstThreshold)) : 8,
+        smartModBurstWindow: Number.isInteger(settings.smartModBurstWindow) ? Math.min(30, Math.max(5, settings.smartModBurstWindow)) : 10,
+        smartModMentionThreshold: Number.isInteger(settings.smartModMentionThreshold) ? Math.min(20, Math.max(2, settings.smartModMentionThreshold)) : 6,
+        smartModCooldown: Number.isInteger(settings.smartModCooldown) ? Math.min(600, Math.max(30, settings.smartModCooldown)) : 120,
         serverContextEnabled: settings.serverContextEnabled !== false,
         requireConfirmations: settings.requireConfirmations !== false
       });
@@ -187,7 +196,7 @@ function hasServerManagerAccess(interaction) {
 }
 
 function getSettings(guildId) {
-  if (!guildSettings.has(guildId)) guildSettings.set(guildId, { outputMode: "auto", autopilotChannelId: null, autopilotMode: "balanced", responseStyle: "natural", responseLength: "short", linkPreviewMode: "auto", personality: "friendly", customPersonality: "", modLogChannelId: null, smartModerationEnabled: true, serverContextEnabled: true, requireConfirmations: true });
+  if (!guildSettings.has(guildId)) guildSettings.set(guildId, { outputMode: "auto", autopilotChannelId: null, autopilotMode: "balanced", responseStyle: "natural", responseLength: "short", linkPreviewMode: "auto", personality: "friendly", customPersonality: "", modLogChannelId: null, smartModerationEnabled: true, smartModRespondInChannel: true, smartModRepeatedEnabled: true, smartModBurstEnabled: true, smartModMentionsEnabled: true, smartModRepeatThreshold: 4, smartModBurstThreshold: 8, smartModBurstWindow: 10, smartModMentionThreshold: 6, smartModCooldown: 120, serverContextEnabled: true, requireConfirmations: true });
   return guildSettings.get(guildId);
 }
 
@@ -251,8 +260,17 @@ const commands = [
     .addChannelOption(option => option.setName("channel").setDescription("Text channel for moderation logs").setRequired(false).addChannelTypes(ChannelType.GuildText)),
   new SlashCommandBuilder()
     .setName("smartmod")
-    .setDescription("Enable or disable review-only smart moderation alerts")
-    .addBooleanOption(option => option.setName("enabled").setDescription("Whether smart moderation alerts are enabled").setRequired(true)),
+    .setDescription("Configure review-only smart moderation alerts")
+    .addBooleanOption(option => option.setName("enabled").setDescription("Enable or disable smart moderation").setRequired(true))
+    .addBooleanOption(option => option.setName("respond").setDescription("Have Wolfie post a warning in the triggering channel"))
+    .addBooleanOption(option => option.setName("repeated").setDescription("Detect repeated identical messages"))
+    .addBooleanOption(option => option.setName("bursts").setDescription("Detect rapid message bursts"))
+    .addBooleanOption(option => option.setName("mentions").setDescription("Detect mass user mentions"))
+    .addIntegerOption(option => option.setName("repeat_count").setDescription("Repeated messages needed to alert (3-10)").setMinValue(3).setMaxValue(10))
+    .addIntegerOption(option => option.setName("burst_count").setDescription("Messages needed for a burst alert (4-20)").setMinValue(4).setMaxValue(20))
+    .addIntegerOption(option => option.setName("burst_seconds").setDescription("Time window for burst detection (5-30 seconds)").setMinValue(5).setMaxValue(30))
+    .addIntegerOption(option => option.setName("mention_count").setDescription("Distinct mentions needed to alert (2-20)").setMinValue(2).setMaxValue(20))
+    .addIntegerOption(option => option.setName("cooldown").setDescription("Alert cooldown per member and alert type (30-600 seconds)").setMinValue(30).setMaxValue(600)),
   new SlashCommandBuilder()
     .setName("voice")
     .setDescription("Talk with Wolfie Max in a voice channel")
@@ -1930,12 +1948,34 @@ client.on(Events.InteractionCreate, async interaction => {
 
   if (interaction.commandName === "smartmod") {
     if (!interaction.guild || !hasServerManagerAccess(interaction)) return interaction.reply({ content: "You need Manage Server permission to configure smart moderation.", flags: MessageFlags.Ephemeral });
-    const enabled = interaction.options.getBoolean("enabled", true);
     const settings = getSettings(interaction.guildId);
+    const enabled = interaction.options.getBoolean("enabled", true);
     if (enabled && !settings.modLogChannelId) return interaction.reply({ content: "Set a moderation log channel first with /modlog and choose a text channel.", flags: MessageFlags.Ephemeral });
     settings.smartModerationEnabled = enabled;
+    const updates = [
+      ["respond", "smartModRespondInChannel", "getBoolean"],
+      ["repeated", "smartModRepeatedEnabled", "getBoolean"],
+      ["bursts", "smartModBurstEnabled", "getBoolean"],
+      ["mentions", "smartModMentionsEnabled", "getBoolean"],
+      ["repeat_count", "smartModRepeatThreshold", "getInteger"],
+      ["burst_count", "smartModBurstThreshold", "getInteger"],
+      ["burst_seconds", "smartModBurstWindow", "getInteger"],
+      ["mention_count", "smartModMentionThreshold", "getInteger"],
+      ["cooldown", "smartModCooldown", "getInteger"]
+    ];
+    for (const [optionName, settingName, getter] of updates) {
+      const value = interaction.options[getter](optionName);
+      if (value !== null) settings[settingName] = value;
+    }
     saveSettings();
-    return interaction.reply({ content: enabled ? "Smart moderation alerts are enabled. Wolfie will flag repeated-message spam, rapid message bursts, and mass-mention messages for staff review. No automatic punishments will be applied." : "Smart moderation alerts are disabled.", flags: MessageFlags.Ephemeral });
+    const status = settings.smartModerationEnabled ? "enabled" : "disabled";
+    return interaction.reply({
+      content: "Smart moderation is **" + status + "**.\n"
+        + "Channel responses: **" + (settings.smartModRespondInChannel ? "on" : "off") + "**\n"
+        + "Detectors: repeated messages **" + (settings.smartModRepeatedEnabled ? "on" : "off") + "** (" + settings.smartModRepeatThreshold + "), rapid bursts **" + (settings.smartModBurstEnabled ? "on" : "off") + "** (" + settings.smartModBurstThreshold + " in " + settings.smartModBurstWindow + "s), mass mentions **" + (settings.smartModMentionsEnabled ? "on" : "off") + "** (" + settings.smartModMentionThreshold + ")\n"
+        + "Alert cooldown: **" + settings.smartModCooldown + "s**. Alerts go to the moderation log. No automatic punishments are applied.",
+      flags: MessageFlags.Ephemeral
+    });
   }
 
   if (interaction.commandName === "modlog") {
@@ -2124,18 +2164,28 @@ async function detectRepeatedMessageSpam(message) {
   const normalized = message.content.toLowerCase().replace(/\s+/g, " ").trim().slice(0, 300);
   const now = Date.now();
   const burstKey = message.guild.id + ":" + message.author.id;
-  const burst = (recentUserMessageTimes.get(burstKey) || []).filter(timestamp => now - timestamp < 10000);
+  const burstWindowMs = settings.smartModBurstWindow * 1000;
+  const burst = (recentUserMessageTimes.get(burstKey) || []).filter(timestamp => now - timestamp < burstWindowMs);
   burst.push(now);
   recentUserMessageTimes.set(burstKey, burst);
   const alert = async (kind, detail) => {
     const cooldownKey = burstKey + ":" + kind;
-    if (now - (smartModAlertCooldowns.get(cooldownKey) || 0) < 120000) return;
+    if (now - (smartModAlertCooldowns.get(cooldownKey) || 0) < settings.smartModCooldown * 1000) return;
     smartModAlertCooldowns.set(cooldownKey, now);
     await logModerationAction(message.guild, "**Smart moderation alert: " + kind + "**\nMember: <@" + message.author.id + ">\nChannel: <#" + message.channel.id + ">\n" + detail + "\nNo automatic moderation action was taken; staff should review the context.");
+    if (settings.smartModRespondInChannel) {
+      const warning = kind === "repeated-message spam"
+        ? "Please avoid sending the same message repeatedly."
+        : kind === "rapid message burst"
+          ? "Please slow down the message rate a little."
+          : "Please avoid mass-mentioning members.";
+      await message.reply({ content: "⚠️ <@" + message.author.id + ">, " + warning + " A moderator has been notified.", allowedMentions: { parse: [], repliedUser: false } }).catch(error => console.warn("[Wolfie Max] Could not post smart moderation channel response:", error.message));
+    }
   };
-  if (burst.length >= 8) await alert("rapid message burst", burst.length + " messages within 10 seconds.");
+  if (settings.smartModBurstEnabled && burst.length >= settings.smartModBurstThreshold) await alert("rapid message burst", burst.length + " messages within " + settings.smartModBurstWindow + " seconds.");
   const uniqueMentions = new Set([...message.mentions.users.keys()]);
-  if (uniqueMentions.size >= 6) await alert("mass mentions", uniqueMentions.size + " distinct members mentioned in one message.");
+  if (settings.smartModMentionsEnabled && (uniqueMentions.size >= settings.smartModMentionThreshold || message.mentions.everyone)) await alert("mass mentions", uniqueMentions.size + " distinct members mentioned" + (message.mentions.everyone ? ", including @everyone or @here" : "") + ".");
+  if (!settings.smartModRepeatedEnabled) return;
   if (normalized.length < 8) return;
   const key = message.guild.id + ":" + message.author.id + ":" + normalized;
   const recent = (recentMessagePatterns.get(key) || []).filter(timestamp => now - timestamp < 15000);
@@ -2146,7 +2196,7 @@ async function detectRepeatedMessageSpam(message) {
       if (!timestamps.length || now - timestamps[timestamps.length - 1] > 30000) recentMessagePatterns.delete(entryKey);
     }
   }
-  if (recent.length < 4) return;
+  if (recent.length < settings.smartModRepeatThreshold) return;
   await alert("repeated-message spam", "Repeated message count: " + recent.length + " within 15 seconds.");
 }
 
