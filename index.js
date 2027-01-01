@@ -1827,7 +1827,7 @@ client.on(Events.InteractionCreate, async interaction => {
     if (opponent?.bot) return interaction.reply({ content: "Choose a human server member, or leave the opponent blank to play Wolfie.", flags: MessageFlags.Ephemeral });
     if (opponent?.id === interaction.user.id) return interaction.reply({ content: "You cannot challenge yourself. Leave the opponent blank to play Wolfie.", flags: MessageFlags.Ephemeral });
     const game = connectFour.createGame({ player1: interaction.user, player2: opponent || null });
-    return interaction.reply(connectFour.renderPayload(game, ActionRowBuilder, ButtonBuilder, ButtonStyle));
+    return interaction.reply(connectFour.renderPayload(game, ActionRowBuilder, StringSelectMenuBuilder));
   }
 
   if (interaction.commandName === "tictactoe") {
