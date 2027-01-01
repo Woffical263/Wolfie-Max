@@ -49,6 +49,16 @@ const commands = [
     .addBooleanOption(option => option.setName("enabled").setDescription("Enable or disable moderation logs").setRequired(true))
     .addChannelOption(option => option.setName("channel").setDescription("Text channel for moderation logs").setRequired(false).addChannelTypes(ChannelType.GuildText)),
   new SlashCommandBuilder()
+    .setName("welcome")
+    .setDescription("Configure server welcome messages and automatic roles")
+    .addSubcommand(sub => sub.setName("setup").setDescription("Set up the welcome message")
+      .addChannelOption(option => option.setName("channel").setDescription("Text channel for welcome messages").setRequired(true).addChannelTypes(ChannelType.GuildText))
+      .addStringOption(option => option.setName("message").setDescription("Welcome text; supports {user}, {username}, {server}, {memberCount}").setRequired(true).setMaxLength(1800))
+      .addRoleOption(option => option.setName("autorole").setDescription("Optional role to give new members").setRequired(false))
+      .addStringOption(option => option.setName("instructions").setDescription("Optional onboarding instructions appended to the welcome").setRequired(false).setMaxLength(800)))
+    .addSubcommand(sub => sub.setName("test").setDescription("Send a preview of the current welcome message"))
+    .addSubcommand(sub => sub.setName("disable").setDescription("Disable welcome messages and automatic role assignment")),
+  new SlashCommandBuilder()
     .setName("smartmod")
     .setDescription("Configure review-only smart moderation alerts")
     .addBooleanOption(option => option.setName("enabled").setDescription("Enable or disable smart moderation").setRequired(true))
