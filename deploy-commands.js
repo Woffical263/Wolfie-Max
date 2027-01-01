@@ -49,6 +49,10 @@ const commands = [
     .addBooleanOption(option => option.setName("enabled").setDescription("Enable or disable moderation logs").setRequired(true))
     .addChannelOption(option => option.setName("channel").setDescription("Text channel for moderation logs").setRequired(false).addChannelTypes(ChannelType.GuildText)),
   new SlashCommandBuilder()
+    .setName("smartmod")
+    .setDescription("Enable or disable review-only smart moderation alerts")
+    .addBooleanOption(option => option.setName("enabled").setDescription("Whether smart moderation alerts are enabled").setRequired(true)),
+  new SlashCommandBuilder()
     .setName("voice")
     .setDescription("Talk with Wolfie Max in a voice channel")
     .addSubcommand(sub => sub.setName("join").setDescription("Invite Wolfie to your current voice channel"))
