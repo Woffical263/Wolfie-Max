@@ -1952,8 +1952,23 @@ async function handleVoiceTranscript({ guild, userId, displayName, transcript })
     ...(settings.customPersonality ? [{ role: "system", content: "Additional server personality preferences: " + settings.customPersonality }] : []),
     { role: "user", content: "[" + displayName + " said in voice chat]: " + safeTranscript }
   ];
-  const result = await askAI(messages);
-  return String(result.text || "").replace(/[*_#>|]/g, "").replace(/https?:\/\/\S+/g, "").trim().slice(0, 650);
+  const { runGuardedAIRequest } = require("./ai/request-guard");
+  const guarded = await runGuardedAIRequest({
+    guildId: guild.id,
+    userId,
+    prompt: safeTranscript,
+    task: () => askAI(messages)
+  });
+  if (guarded.blocked) return null;
+  const answer = String(guarded.value?.text || "").replace(/[*_#>|]/g, "").replace(/https?:\\/\\/\\S+/g, "").trim().slice(0, 650);
+  const normalized = answer.replace(/\\s+/g, " ").trim().toLowerCase();
+  if (normalized) {
+    const recent = (recentAIResponses.get(guild.id) || []).filter(item => Date.now() - item.at < 60000);
+    if (recent.some(item => item.text === normalized)) return null;
+    recent.push({ text: normalized, at: Date.now() });
+    recentAIResponses.set(guild.id, recent.slice(-30));
+  }
+  return answer;
 }
 
 client.on(Events.VoiceStateUpdate, (oldState, newState) => voiceChat.handleVoiceStateUpdate(oldState, newState));
