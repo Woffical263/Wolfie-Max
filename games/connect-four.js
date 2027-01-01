@@ -80,7 +80,6 @@ function renderPayload(game, ActionRowBuilder, StringSelectMenuBuilder) {
   const availableColumns = Array.from({ length: COLS }, (_, column) => column).filter(column => getOpenRow(game.board, column) >= 0);
   const menu = new StringSelectMenuBuilder()
     .setCustomId("wolfc4:" + game.id)
-    .setPlaceholder(game.status === "playing" ? "Choose a column (1–7)" : "Game finished")
     .setMinValues(1)
     .setMaxValues(1)
     .setDisabled(game.status !== "playing" || availableColumns.length === 0)
