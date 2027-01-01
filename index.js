@@ -69,6 +69,7 @@ const voiceChat = require("./ai/voice");
 const { getWebSearchQuery, searchWeb } = require("./ai/web-search");
 const rockPaperScissors = require("./games/rock-paper-scissors");
 const ticTacToe = require("./games/tic-tac-toe");
+const connectFour = require("./games/connect-four");
 
 console.log("[Wolfie Max] Dependencies loaded.");
 
@@ -1599,6 +1600,19 @@ async function handleVoiceTranscript({ guild, userId, displayName, transcript })
 client.on(Events.VoiceStateUpdate, (oldState, newState) => voiceChat.handleVoiceStateUpdate(oldState, newState));
 
 client.on(Events.InteractionCreate, async interaction => {
+  if (interaction.isButton() && interaction.customId.startsWith("wolfc4:")) {
+    const [, gameId, columnText] = interaction.customId.split(":");
+    const game = connectFour.getGame(gameId);
+    if (!game) return interaction.reply({ content: "This Connect 4 game has expired. Start another with /connect4.", flags: MessageFlags.Ephemeral });
+    const column = Number(columnText);
+    if (!Number.isInteger(column) || column < 0 || column > 6) return interaction.reply({ content: "That column is invalid.", flags: MessageFlags.Ephemeral });
+    if (game.status !== "playing") return interaction.update(connectFour.renderPayload(game, ActionRowBuilder, ButtonBuilder, ButtonStyle));
+    if (game.currentPlayerId !== interaction.user.id) return interaction.reply({ content: "It is not your turn in this game.", flags: MessageFlags.Ephemeral });
+    const result = connectFour.playMove(game.id, interaction.user.id, column);
+    if (!result.ok) return interaction.reply({ content: result.error, flags: MessageFlags.Ephemeral });
+    if (result.botMove && game.status === "playing") connectFour.playBotMove(game.id);
+    return interaction.update(connectFour.renderPayload(game, ActionRowBuilder, ButtonBuilder, ButtonStyle));
+  }
   if (interaction.isButton() && interaction.customId.startsWith("wolfttt:")) {
     const [, gameId, cellText] = interaction.customId.split(":");
     const game = ticTacToe.getGame(gameId);
@@ -1801,6 +1815,15 @@ client.on(Events.InteractionCreate, async interaction => {
     } catch (error) {
       return interaction.editReply({ content: "I couldn't play that upload: " + error.message });
     }
+  }
+
+  if (interaction.commandName === "connect4") {
+    if (!interaction.guild) return interaction.reply({ content: "Connect 4 is available in servers only.", flags: MessageFlags.Ephemeral });
+    const opponent = interaction.options.getUser("opponent");
+    if (opponent?.bot) return interaction.reply({ content: "Choose a human server member, or leave the opponent blank to play Wolfie.", flags: MessageFlags.Ephemeral });
+    if (opponent?.id === interaction.user.id) return interaction.reply({ content: "You cannot challenge yourself. Leave the opponent blank to play Wolfie.", flags: MessageFlags.Ephemeral });
+    const game = connectFour.createGame({ player1: interaction.user, player2: opponent || null });
+    return interaction.reply(connectFour.renderPayload(game, ActionRowBuilder, ButtonBuilder, ButtonStyle));
   }
 
   if (interaction.commandName === "tictactoe") {
