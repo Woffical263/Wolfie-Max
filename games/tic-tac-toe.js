@@ -97,7 +97,7 @@ function renderPayload(game, EmbedBuilder, ActionRowBuilder, ButtonBuilder, Butt
 
       buttons.push(new ButtonBuilder()
         .setCustomId("wolfttt:" + game.id + ":" + cell)
-        .setLabel(mark ? marks[mark] : "·")
+        .setLabel(mark ? marks[mark] : "—")
         .setStyle(style)
         .setDisabled(Boolean(mark) || game.status !== "playing"));
     }
@@ -114,19 +114,17 @@ function renderPayload(game, EmbedBuilder, ActionRowBuilder, ButtonBuilder, Butt
     const isPlayerOne = game.currentPlayerId === game.player1Id;
     const currentName = isPlayerOne ? game.player1Name : game.player2Name;
     const currentMark = isPlayerOne ? "❌" : "⭕";
-    statusLine = "🎯 **" + currentName + "'s turn**  " + currentMark;
+    statusLine = "🎯 **" + currentName + "'s turn** · " + currentMark;
   }
 
-  const embed = new EmbedBuilder()
-    .setColor(game.status === "won" ? 0x2ecc71 : game.status === "draw" ? 0xf1c40f : 0x5865f2)
-    .setTitle("Tic-Tac-Toe")
-    .setDescription(
-      "**❌ " + game.player1Name + "**  vs  **⭕ " + game.player2Name + "**\n\n" +
-      statusLine
-    )
-    .setFooter({ text: "WOLFIE MAX  •  TIC-TAC-TOE" });
+  const content = [
+    "## ⭕ Tic-Tac-Toe",
+    "❌ **" + game.player1Name + "**  vs  ⭕ **" + game.player2Name + "**",
+    "",
+    statusLine
+  ].join("\n");
 
-  return { embeds: [embed], components: rows };
+  return { content, components: rows, allowedMentions: { parse: [] } };
 }
 
 module.exports = { createGame, getGame, playMove, playBotMove, renderPayload };
