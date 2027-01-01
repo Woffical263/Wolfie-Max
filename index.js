@@ -67,6 +67,7 @@ const { askAI } = require("./ai/manager");
 const { SYSTEM_PROMPT } = require("./ai/prompts");
 const voiceChat = require("./ai/voice");
 const { getWebSearchQuery, searchWeb } = require("./ai/web-search");
+const rockPaperScissors = require("./games/rock-paper-scissors");
 
 console.log("[Wolfie Max] Dependencies loaded.");
 
@@ -275,6 +276,15 @@ const commands = [
     .addSubcommand(sub => sub.setName("skip").setDescription("Skip the current track"))
     .addSubcommand(sub => sub.setName("stop").setDescription("Stop playback and clear the queue"))
     .addSubcommand(sub => sub.setName("queue").setDescription("Show the current track and upcoming uploads")),
+  new SlashCommandBuilder()
+    .setName("rps")
+    .setDescription("Play Rock Paper Scissors against Wolfie Max")
+    .addStringOption(option => option.setName("choice").setDescription("Choose your move").setRequired(true)
+      .addChoices(
+        { name: "🪨 Rock", value: "rock" },
+        { name: "📄 Paper", value: "paper" },
+        { name: "✂️ Scissors", value: "scissors" }
+      )),
   new SlashCommandBuilder()
     .setName("status")
     .setDescription("Show Wolfie Max service configuration and runtime status"),
@@ -1773,6 +1783,23 @@ client.on(Events.InteractionCreate, async interaction => {
     } catch (error) {
       return interaction.editReply({ content: "I couldn't play that upload: " + error.message });
     }
+  }
+
+  if (interaction.commandName === "rps") {
+    const playerChoice = interaction.options.getString("choice", true);
+    const round = rockPaperScissors.play(playerChoice);
+    const choiceLabels = { rock: "🪨 Rock", paper: "📄 Paper", scissors: "✂️ Scissors" };
+    const outcomeText = round.result === "win"
+      ? "🎉 **You win!** Nice move."
+      : round.result === "loss"
+        ? "🐺 **Wolfie wins this round!** Try again?"
+        : "🤝 **It's a tie!** Great minds think alike.";
+    const embed = new EmbedBuilder()
+      .setColor(round.result === "win" ? 0x2ecc71 : round.result === "loss" ? 0xe74c3c : 0xf1c40f)
+      .setTitle("✊ Rock Paper Scissors")
+      .setDescription("**Your choice:** " + choiceLabels[playerChoice] + "\n**Wolfie's choice:** " + choiceLabels[round.botChoice] + "\n\n" + outcomeText)
+      .setFooter({ text: "Play another round with /rps" });
+    return interaction.reply({ embeds: [embed] });
   }
 
   if (interaction.commandName === "status") {
