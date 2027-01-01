@@ -126,6 +126,7 @@ function loadSettings() {
         personality: ["friendly", "professional", "funny", "strict"].includes(settings.personality) ? settings.personality : "friendly",
         customPersonality: typeof settings.customPersonality === "string" ? settings.customPersonality.slice(0, 1000) : "",
         modLogChannelId: typeof settings.modLogChannelId === "string" ? settings.modLogChannelId : null,
+        smartModerationEnabled: settings.smartModerationEnabled !== false,
         serverContextEnabled: settings.serverContextEnabled !== false,
         requireConfirmations: settings.requireConfirmations !== false
       });
@@ -186,7 +187,7 @@ function hasServerManagerAccess(interaction) {
 }
 
 function getSettings(guildId) {
-  if (!guildSettings.has(guildId)) guildSettings.set(guildId, { outputMode: "auto", autopilotChannelId: null, autopilotMode: "balanced", responseStyle: "natural", responseLength: "short", linkPreviewMode: "auto", personality: "friendly", customPersonality: "", modLogChannelId: null, serverContextEnabled: true, requireConfirmations: true });
+  if (!guildSettings.has(guildId)) guildSettings.set(guildId, { outputMode: "auto", autopilotChannelId: null, autopilotMode: "balanced", responseStyle: "natural", responseLength: "short", linkPreviewMode: "auto", personality: "friendly", customPersonality: "", modLogChannelId: null, smartModerationEnabled: true, serverContextEnabled: true, requireConfirmations: true });
   return guildSettings.get(guildId);
 }
 
@@ -248,6 +249,10 @@ const commands = [
     
     .addBooleanOption(option => option.setName("enabled").setDescription("Enable or disable moderation logs").setRequired(true))
     .addChannelOption(option => option.setName("channel").setDescription("Text channel for moderation logs").setRequired(false).addChannelTypes(ChannelType.GuildText)),
+  new SlashCommandBuilder()
+    .setName("smartmod")
+    .setDescription("Enable or disable review-only smart moderation alerts")
+    .addBooleanOption(option => option.setName("enabled").setDescription("Whether smart moderation alerts are enabled").setRequired(true)),
   new SlashCommandBuilder()
     .setName("voice")
     .setDescription("Talk with Wolfie Max in a voice channel")
@@ -1923,6 +1928,16 @@ client.on(Events.InteractionCreate, async interaction => {
     return interaction.reply({ content: "Forgot server fact **#" + memoryId + "**.", flags: MessageFlags.Ephemeral });
   }
 
+  if (interaction.commandName === "smartmod") {
+    if (!interaction.guild || !hasServerManagerAccess(interaction)) return interaction.reply({ content: "You need Manage Server permission to configure smart moderation.", flags: MessageFlags.Ephemeral });
+    const enabled = interaction.options.getBoolean("enabled", true);
+    const settings = getSettings(interaction.guildId);
+    if (enabled && !settings.modLogChannelId) return interaction.reply({ content: "Set a moderation log channel first with /modlog and choose a text channel.", flags: MessageFlags.Ephemeral });
+    settings.smartModerationEnabled = enabled;
+    saveSettings();
+    return interaction.reply({ content: enabled ? "Smart moderation alerts are enabled. Wolfie will flag repeated-message spam, rapid message bursts, and mass-mention messages for staff review. No automatic punishments will be applied." : "Smart moderation alerts are disabled.", flags: MessageFlags.Ephemeral });
+  }
+
   if (interaction.commandName === "modlog") {
     if (!interaction.guild || !hasServerManagerAccess(interaction)) {
       return interaction.reply({ content: "You need Manage Server permission to configure moderation logs.", flags: MessageFlags.Ephemeral });
@@ -2100,10 +2115,27 @@ async function maybeReactAdaptively(message) {
   }
 }
 
+const recentUserMessageTimes = new Map();
+const smartModAlertCooldowns = new Map();
+
 async function detectRepeatedMessageSpam(message) {
   const settings = getSettings(message.guild.id);
-  if (!settings.modLogChannelId || message.author.bot || !message.content.trim()) return;
+  if (!settings.smartModerationEnabled || !settings.modLogChannelId || message.author.bot || !message.content.trim()) return;
   const normalized = message.content.toLowerCase().replace(/\s+/g, " ").trim().slice(0, 300);
+  const now = Date.now();
+  const burstKey = message.guild.id + ":" + message.author.id;
+  const burst = (recentUserMessageTimes.get(burstKey) || []).filter(timestamp => now - timestamp < 10000);
+  burst.push(now);
+  recentUserMessageTimes.set(burstKey, burst);
+  const alert = async (kind, detail) => {
+    const cooldownKey = burstKey + ":" + kind;
+    if (now - (smartModAlertCooldowns.get(cooldownKey) || 0) < 120000) return;
+    smartModAlertCooldowns.set(cooldownKey, now);
+    await logModerationAction(message.guild, "**Smart moderation alert: " + kind + "**\nMember: <@" + message.author.id + ">\nChannel: <#" + message.channel.id + ">\n" + detail + "\nNo automatic moderation action was taken; staff should review the context.");
+  };
+  if (burst.length >= 8) await alert("rapid message burst", burst.length + " messages within 10 seconds.");
+  const uniqueMentions = new Set([...message.mentions.users.keys()]);
+  if (uniqueMentions.size >= 6) await alert("mass mentions", uniqueMentions.size + " distinct members mentioned in one message.");
   if (normalized.length < 8) return;
   const key = message.guild.id + ":" + message.author.id + ":" + normalized;
   const now = Date.now();
@@ -2116,11 +2148,7 @@ async function detectRepeatedMessageSpam(message) {
     }
   }
   if (recent.length < 4) return;
-  const cooldownKey = message.guild.id + ":" + message.author.id;
-  if (now - (spamAlertCooldowns.get(cooldownKey) || 0) < 120000) return;
-  spamAlertCooldowns.set(cooldownKey, now);
-  await logModerationAction(message.guild,
-    "**Possible repeated-message spam**\nMember: <@" + message.author.id + ">\nChannel: <#" + message.channel.id + ">\nRepeated message count: " + recent.length + " within 15 seconds.\nNo automatic moderation action was taken; staff should review the context.");
+  await alert("repeated-message spam", "Repeated message count: " + recent.length + " within 15 seconds.");
 }
 
 client.on(Events.MessageCreate, async message => {
