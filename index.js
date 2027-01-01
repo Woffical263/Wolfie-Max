@@ -84,10 +84,12 @@ const dataDir = path.join(__dirname, "data");
 const settingsPath = path.join(dataDir, "guild-settings.json");
 const privacyPath = path.join(dataDir, "privacy-settings.json");
 const memoryPath = path.join(dataDir, "server-memory.json");
+const xpPath = path.join(dataDir, "xp-data.json");
 const managerBypassPath = path.join(dataDir, "manager-bypasses.json");
 const guildSettings = new Map();
 const optedOutUsers = new Set();
 const serverMemory = new Map();
+const xpData = {};
 const managerBypasses = new Map();
 
 function loadManagerBypasses() {
@@ -141,6 +143,12 @@ function loadSettings() {
         welcomeMessage: typeof settings.welcomeMessage === "string" ? settings.welcomeMessage.slice(0, 1800) : "Welcome {user} to **{server}**! You're member **#{memberCount}**.",
         welcomeInstructions: typeof settings.welcomeInstructions === "string" ? settings.welcomeInstructions.slice(0, 800) : "",
         welcomeAutoRoleId: typeof settings.welcomeAutoRoleId === "string" ? settings.welcomeAutoRoleId : null,
+        xpEnabled: settings.xpEnabled !== false,
+        xpMin: Number.isInteger(settings.xpMin) ? Math.min(25, Math.max(5, settings.xpMin)) : 15,
+        xpMax: Number.isInteger(settings.xpMax) ? Math.min(50, Math.max(10, settings.xpMax)) : 25,
+        xpCooldown: Number.isInteger(settings.xpCooldown) ? Math.min(300, Math.max(30, settings.xpCooldown)) : 60,
+        xpAnnounceEnabled: settings.xpAnnounceEnabled !== false,
+        xpAnnounceChannelId: typeof settings.xpAnnounceChannelId === "string" ? settings.xpAnnounceChannelId : null,
         serverContextEnabled: settings.serverContextEnabled !== false,
         requireConfirmations: settings.requireConfirmations !== false
       });
@@ -148,6 +156,58 @@ function loadSettings() {
   } catch (error) {
     console.error("[Wolfie Max] Could not load guild settings:", error.message);
   }
+}
+
+function loadXPData() {
+  try {
+    fs.mkdirSync(dataDir, { recursive: true });
+    if (!fs.existsSync(xpPath)) return;
+    const parsed = JSON.parse(fs.readFileSync(xpPath, "utf8"));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+    for (const [guildId, members] of Object.entries(parsed)) {
+      if (!members || typeof members !== "object" || Array.isArray(members)) continue;
+      xpData[guildId] = {};
+      for (const [userId, profile] of Object.entries(members)) {
+        if (!profile || typeof profile !== "object") continue;
+        xpData[guildId][userId] = {
+          xp: Number.isFinite(profile.xp) ? Math.max(0, Math.floor(profile.xp)) : 0,
+          lastMessageAt: Number.isFinite(profile.lastMessageAt) ? profile.lastMessageAt : 0
+        };
+      }
+    }
+  } catch (error) { console.error("[Wolfie Max] Could not load XP data:", error.message); }
+}
+function saveXPData() {
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.writeFileSync(xpPath, JSON.stringify(xpData, null, 2));
+}
+function getXPProfile(guildId, userId) {
+  if (!xpData[guildId]) xpData[guildId] = {};
+  if (!xpData[guildId][userId]) xpData[guildId][userId] = { xp: 0, lastMessageAt: 0 };
+  return xpData[guildId][userId];
+}
+function getLevelFromXP(xp) { return Math.floor(Math.sqrt(Math.max(0, xp) / 100)); }
+function getXPForLevel(level) { return level * level * 100; }
+function awardMessageXP(message, settings) {
+  if (!settings.xpEnabled || message.content.trim().length < 5) return;
+  const profile = getXPProfile(message.guild.id, message.author.id);
+  const now = Date.now();
+  if (now - profile.lastMessageAt < settings.xpCooldown * 1000) return;
+  const oldLevel = getLevelFromXP(profile.xp);
+  const earned = Math.floor(Math.random() * (settings.xpMax - settings.xpMin + 1)) + settings.xpMin;
+  profile.xp += earned;
+  profile.lastMessageAt = now;
+  saveXPData();
+  const newLevel = getLevelFromXP(profile.xp);
+  if (newLevel <= oldLevel || !settings.xpAnnounceEnabled) return;
+  const targetChannel = settings.xpAnnounceChannelId
+    ? message.guild.channels.cache.get(settings.xpAnnounceChannelId)
+    : message.channel;
+  if (!targetChannel?.isTextBased() || !targetChannel.send) return;
+  targetChannel.send({
+    content: "🎉 <@" + message.author.id + "> reached **Level " + newLevel + "**! Keep it up!",
+    allowedMentions: { users: [message.author.id], parse: [] }
+  }).catch(error => console.warn("[Wolfie Max] Level-up announcement failed:", error.message));
 }
 
 function saveSettings() {
@@ -201,7 +261,7 @@ function hasServerManagerAccess(interaction) {
 }
 
 function getSettings(guildId) {
-  if (!guildSettings.has(guildId)) guildSettings.set(guildId, { outputMode: "auto", autopilotChannelId: null, autopilotMode: "balanced", responseStyle: "natural", responseLength: "short", linkPreviewMode: "auto", personality: "friendly", customPersonality: "", modLogChannelId: null, smartModerationEnabled: true, smartModRespondInChannel: true, smartModRepeatedEnabled: true, smartModBurstEnabled: true, smartModMentionsEnabled: true, smartModRepeatThreshold: 4, smartModBurstThreshold: 8, smartModBurstWindow: 10, smartModMentionThreshold: 6, smartModCooldown: 120, welcomeEnabled: false, welcomeChannelId: null, welcomeMessage: "Welcome {user} to **{server}**! You're member **#{memberCount}**.", welcomeInstructions: "", welcomeAutoRoleId: null, serverContextEnabled: true, requireConfirmations: true });
+  if (!guildSettings.has(guildId)) guildSettings.set(guildId, { outputMode: "auto", autopilotChannelId: null, autopilotMode: "balanced", responseStyle: "natural", responseLength: "short", linkPreviewMode: "auto", personality: "friendly", customPersonality: "", modLogChannelId: null, smartModerationEnabled: true, smartModRespondInChannel: true, smartModRepeatedEnabled: true, smartModBurstEnabled: true, smartModMentionsEnabled: true, smartModRepeatThreshold: 4, smartModBurstThreshold: 8, smartModBurstWindow: 10, smartModMentionThreshold: 6, smartModCooldown: 120, welcomeEnabled: false, welcomeChannelId: null, welcomeMessage: "Welcome {user} to **{server}**! You're member **#{memberCount}**.", welcomeInstructions: "", welcomeAutoRoleId: null, xpEnabled: true, xpMin: 15, xpMax: 25, xpCooldown: 60, xpAnnounceEnabled: true, xpAnnounceChannelId: null, serverContextEnabled: true, requireConfirmations: true });
   return guildSettings.get(guildId);
 }
 
@@ -263,6 +323,22 @@ const commands = [
     
     .addBooleanOption(option => option.setName("enabled").setDescription("Enable or disable moderation logs").setRequired(true))
     .addChannelOption(option => option.setName("channel").setDescription("Text channel for moderation logs").setRequired(false).addChannelTypes(ChannelType.GuildText)),
+  new SlashCommandBuilder()
+    .setName("rank")
+    .setDescription("View your or another member's XP and level")
+    .addUserOption(option => option.setName("user").setDescription("Member whose rank to view").setRequired(false)),
+  new SlashCommandBuilder()
+    .setName("leaderboard")
+    .setDescription("View the server XP leaderboard"),
+  new SlashCommandBuilder()
+    .setName("xpconfig")
+    .setDescription("Configure the server XP system")
+    .addBooleanOption(option => option.setName("enabled").setDescription("Enable or disable XP").setRequired(true))
+    .addIntegerOption(option => option.setName("min_xp").setDescription("Minimum XP per eligible message (5-25)").setMinValue(5).setMaxValue(25))
+    .addIntegerOption(option => option.setName("max_xp").setDescription("Maximum XP per eligible message (10-50)").setMinValue(10).setMaxValue(50))
+    .addIntegerOption(option => option.setName("cooldown").setDescription("Seconds between XP awards per member (30-300)").setMinValue(30).setMaxValue(300))
+    .addBooleanOption(option => option.setName("announce").setDescription("Announce when members level up"))
+    .addChannelOption(option => option.setName("channel").setDescription("Optional level-up announcement channel").addChannelTypes(ChannelType.GuildText)),
   new SlashCommandBuilder()
     .setName("welcome")
     .setDescription("Configure server welcome messages and automatic roles")
@@ -364,6 +440,7 @@ const { monitorClient } = require("sillydev/monitoring/discord");
 monitorClient(client);
 
 loadSettings();
+loadXPData();
 loadManagerBypasses();
 loadPrivacy();
 loadServerMemory();
@@ -1961,6 +2038,57 @@ client.on(Events.InteractionCreate, async interaction => {
     return interaction.reply({ content: "Forgot server fact **#" + memoryId + "**.", flags: MessageFlags.Ephemeral });
   }
 
+  if (interaction.commandName === "rank") {
+    if (!interaction.guild) return interaction.reply({ content: "XP ranks are available in servers only.", flags: MessageFlags.Ephemeral });
+    const target = interaction.options.getUser("user") || interaction.user;
+    const profile = getXPProfile(interaction.guildId, target.id);
+    const level = getLevelFromXP(profile.xp);
+    const current = getXPForLevel(level);
+    const next = getXPForLevel(level + 1);
+    const progress = profile.xp - current;
+    const needed = next - current;
+    const percent = Math.min(100, Math.floor(progress / needed * 100));
+    const bar = "▰".repeat(Math.floor(percent / 10)) + "▱".repeat(10 - Math.floor(percent / 10));
+    return interaction.reply({ embeds: [new EmbedBuilder().setColor(0x4c9fe8)
+      .setTitle("🏆 " + target.username + "'s Rank").setThumbnail(target.displayAvatarURL())
+      .setDescription("**Level " + level + "**\n" + bar + " " + percent + "%\n**" + progress + " / " + needed + " XP** to level " + (level + 1) + "\n**Total XP:** " + profile.xp.toLocaleString())
+      .setFooter({ text: getSettings(interaction.guildId).xpEnabled ? "Earn XP by participating in server conversations." : "XP earning is currently disabled." })] });
+  }
+
+  if (interaction.commandName === "leaderboard") {
+    if (!interaction.guild) return interaction.reply({ content: "The XP leaderboard is available in servers only.", flags: MessageFlags.Ephemeral });
+    const top = Object.entries(xpData[interaction.guildId] || {})
+      .filter(([, p]) => p.xp > 0).sort((a, b) => b[1].xp - a[1].xp).slice(0, 10);
+    if (!top.length) return interaction.reply({ content: "Nobody has earned XP yet. Start chatting to appear on the leaderboard!", flags: MessageFlags.Ephemeral });
+    const lines = top.map(([id, p], i) => {
+      const medal = ["🥇", "🥈", "🥉"][i] || "**" + (i + 1) + ".**";
+      return medal + " <@" + id + "> — **Level " + getLevelFromXP(p.xp) + "** · " + p.xp.toLocaleString() + " XP";
+    });
+    return interaction.reply({ embeds: [new EmbedBuilder().setColor(0xf1c40f).setTitle("🏆 Server XP Leaderboard").setDescription(lines.join("\n"))] });
+  }
+
+  if (interaction.commandName === "xpconfig") {
+    if (!interaction.guild || !hasServerManagerAccess(interaction)) return interaction.reply({ content: "You need Manage Server permission to configure XP.", flags: MessageFlags.Ephemeral });
+    const settings = getSettings(interaction.guildId);
+    const minXP = interaction.options.getInteger("min_xp");
+    const maxXP = interaction.options.getInteger("max_xp");
+    if (minXP !== null) settings.xpMin = minXP;
+    if (maxXP !== null) settings.xpMax = maxXP;
+    if (settings.xpMin > settings.xpMax) return interaction.reply({ content: "Minimum XP cannot be higher than maximum XP.", flags: MessageFlags.Ephemeral });
+    settings.xpEnabled = interaction.options.getBoolean("enabled", true);
+    const cooldown = interaction.options.getInteger("cooldown");
+    const announce = interaction.options.getBoolean("announce");
+    const channel = interaction.options.getChannel("channel");
+    if (cooldown !== null) settings.xpCooldown = cooldown;
+    if (announce !== null) settings.xpAnnounceEnabled = announce;
+    if (channel) settings.xpAnnounceChannelId = channel.id;
+    saveSettings();
+    return interaction.reply({
+      content: "XP system: **" + (settings.xpEnabled ? "enabled" : "disabled") + "**\nXP per message: **" + settings.xpMin + "–" + settings.xpMax + "**\nCooldown: **" + settings.xpCooldown + " seconds**\nLevel-up announcements: **" + (settings.xpAnnounceEnabled ? "on" : "off") + "**\nAnnouncement channel: " + (settings.xpAnnounceChannelId ? "<#" + settings.xpAnnounceChannelId + ">" : "same channel where the member levels up"),
+      flags: MessageFlags.Ephemeral
+    });
+  }
+
   if (interaction.commandName === "welcome") {
     if (!interaction.guild || !hasServerManagerAccess(interaction)) return interaction.reply({ content: "You need Manage Server permission to configure welcome messages.", flags: MessageFlags.Ephemeral });
     const settings = getSettings(interaction.guildId);
@@ -2289,6 +2417,7 @@ client.on(Events.GuildMemberAdd, async member => {
 client.on(Events.MessageCreate, async message => {
   if (!message.guild || message.author.bot || !message.content.trim()) return;
   const settings = getSettings(message.guild.id);
+  awardMessageXP(message, settings);
   await detectRepeatedMessageSpam(message).catch(error => console.warn("[Wolfie Max] Spam alert check failed:", error.message));
   await maybeReactAdaptively(message);
 
