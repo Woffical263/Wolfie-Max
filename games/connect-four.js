@@ -70,19 +70,26 @@ function playBotMove(gameId) {
   if (result.ok && game.status === "playing") game.currentPlayerId = game.player1Id;
   return column;
 }
-function renderPayload(game, ActionRowBuilder, ButtonBuilder, ButtonStyle) {
+function renderPayload(game, ActionRowBuilder, StringSelectMenuBuilder) {
   const lines = ["**CONNECT 4**", "🔴 " + game.player1Name + "   ·   🟡 " + game.player2Name, ""];
   for (let row = 0; row < ROWS; row++) lines.push(game.board[row].map(cell => cell || "⚫").join(" "));
   lines.push("1  2  3  4  5  6  7", "");
   if (game.status === "won") lines.push("🏆 **" + (game.winnerId === game.player1Id ? game.player1Name : game.player2Name) + " wins!**");
   else if (game.status === "draw") lines.push("🤝 **Draw game**");
   else lines.push("▶ **" + (game.currentPlayerId === game.player1Id ? game.player1Name : game.player2Name) + "'s turn** " + (game.currentPlayerId === game.player1Id ? "🔴" : "🟡"), "Choose a column:");
-  const components = [];
-  for (let start = 0; start < COLS; start += 5) {
-    const buttons = [];
-    for (let column = start; column < Math.min(start + 5, COLS); column++) buttons.push(new ButtonBuilder().setCustomId("wolfc4:" + game.id + ":" + column).setLabel(String(column + 1)).setStyle(ButtonStyle.Secondary).setDisabled(getOpenRow(game.board,column) < 0 || game.status !== "playing"));
-    components.push(new ActionRowBuilder().addComponents(buttons));
-  }
+  const availableColumns = Array.from({ length: COLS }, (_, column) => column).filter(column => getOpenRow(game.board, column) >= 0);
+  const menu = new StringSelectMenuBuilder()
+    .setCustomId("wolfc4:" + game.id)
+    .setPlaceholder(game.status === "playing" ? "Choose a column (1–7)" : "Game finished")
+    .setMinValues(1)
+    .setMaxValues(1)
+    .setDisabled(game.status !== "playing" || availableColumns.length === 0)
+    .addOptions(availableColumns.map(column => ({
+      label: "Column " + (column + 1),
+      value: String(column),
+      description: "Drop your piece into column " + (column + 1)
+    })));
+  const components = [new ActionRowBuilder().addComponents(menu)];
   return { content: lines.join("\n"), components, allowedMentions: { parse: [] } };
 }
 module.exports = { createGame, getGame, playMove, playBotMove, renderPayload };
