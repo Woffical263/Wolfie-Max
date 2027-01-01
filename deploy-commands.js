@@ -65,11 +65,11 @@ const commands = [
     .addBooleanOption(option => option.setName("ephemeral").setDescription("Only show the result to you (default: no)")),
   new SlashCommandBuilder()
     .setName("leaderboard")
-    .setDescription("View the server XP leaderboard"),
+    .setDescription("View the server XP leaderboard")
     .addBooleanOption(option => option.setName("ephemeral").setDescription("Only show the result to you (default: no)")),
   new SlashCommandBuilder()
     .setName("globalleaderboard")
-    .setDescription("View the combined XP leaderboard across Wolfie's servers"),
+    .setDescription("View the combined XP leaderboard across Wolfie's servers")
     .addBooleanOption(option => option.setName("ephemeral").setDescription("Only show the result to you (default: no)")),
   new SlashCommandBuilder()
     .setName("xpconfig")
@@ -149,11 +149,11 @@ const commands = [
         { name: "🪨 Rock", value: "rock" },
         { name: "📄 Paper", value: "paper" },
         { name: "✂️ Scissors", value: "scissors" }
-      )),
+      ))
     .addBooleanOption(option => option.setName("ephemeral").setDescription("Only show the result to you (default: no)")),
   new SlashCommandBuilder()
     .setName("status")
-    .setDescription("Show Wolfie Max service configuration and runtime status"),
+    .setDescription("Show Wolfie Max service configuration and runtime status")
     .addBooleanOption(option => option.setName("ephemeral").setDescription("Only show the result to you (default: no)")),
   new SlashCommandBuilder()
     .setName("bypass")
