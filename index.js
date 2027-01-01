@@ -404,7 +404,7 @@ async function getApiHealth() {
   return Promise.all(checks);
 }
 
-function formatApiHealthLine(item) {
+function formatApiHealthField(item) {
   const labels = {
     online: "🟢 Online",
     limited: "🟠 Rate limited",
@@ -415,8 +415,11 @@ function formatApiHealthLine(item) {
     unverified: "⚪ Configured · not probed"
   };
   const timing = Number.isFinite(item.latency) ? " · " + item.latency + " ms" : "";
-  return (labels[item.status] || "⚪ Unknown") + " **" + item.name + "**" + timing +
-    (item.detail ? "\n> " + item.detail : "");
+  return {
+    name: (labels[item.status] || "⚪ Unknown") + " · " + item.name + timing,
+    value: item.detail || "Health endpoint responded successfully.",
+    inline: false
+  };
 }
 
 const commands = [
@@ -2140,22 +2143,25 @@ client.on(Events.InteractionCreate, async interaction => {
     await interaction.deferReply({ flags: ephemeral ? MessageFlags.Ephemeral : undefined });
 
     const [apiHealth] = await Promise.all([getApiHealth()]);
-    const lines = apiHealth.map(formatApiHealthLine);
-    lines.push("");
-    lines.push("**Discord gateway:** " + (client.isReady() ? "🟢 Connected" : "🔴 Disconnected") +
-      (Number.isFinite(client.ws.ping) && client.ws.ping >= 0 ? " · " + client.ws.ping + " ms" : ""));
-    lines.push("**Uptime:** " + Math.floor(process.uptime() / 60) + " minutes");
-    if (interaction.guildId) {
-      lines.push("**Saved server facts:** " + (serverMemory.get(interaction.guildId) || []).length);
-      lines.push("**Shared context:** " + (getSettings(interaction.guildId).serverContextEnabled ? "Enabled" : "Disabled"));
-    }
+    const gatewayLatency = Number.isFinite(client.ws.ping) && client.ws.ping >= 0
+      ? " · " + client.ws.ping + " ms"
+      : "";
+    const description = [
+      "Discord gateway: " + (client.isReady() ? "🟢 Connected" : "🔴 Disconnected") + gatewayLatency,
+      "Uptime: " + Math.floor(process.uptime() / 60) + " minutes",
+      ...(interaction.guildId ? [
+        "Saved server facts: " + (serverMemory.get(interaction.guildId) || []).length,
+        "Shared context: " + (getSettings(interaction.guildId).serverContextEnabled ? "Enabled" : "Disabled")
+      ] : [])
+    ].join(" · ");
 
     const checkedAt = new Date().toISOString().slice(0, 19).replace("T", " ") + " UTC";
     return interaction.editReply({
       embeds: [new EmbedBuilder()
         .setColor(0x3498db)
         .setTitle("Wolfie Max · Live system status")
-        .setDescription(lines.join("\n"))
+        .setDescription(description)
+        .addFields(apiHealth.map(formatApiHealthField))
         .setFooter({ text: "Read-only health checks · Results cached for 10 minutes · Checked " + checkedAt })]
     });
   }  if (interaction.commandName === "personality") {
