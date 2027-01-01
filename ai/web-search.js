@@ -96,6 +96,40 @@ async function searchSerper(query) {
   return normalizeResults(data.organic, "Serper");
 }
 
+async function searchWikipedia(query) {
+  const params = new URLSearchParams({
+    action: "query",
+    generator: "search",
+    gsrsearch: String(query).slice(0, 300),
+    gsrnamespace: "0",
+    gsrlimit: "5",
+    prop: "extracts|info",
+    exintro: "1",
+    explaintext: "1",
+    exchars: "1000",
+    inprop: "url",
+    format: "json",
+    formatversion: "2"
+  });
+  const data = await fetchJson("https://en.wikipedia.org/w/api.php?" + params.toString(), {
+    method: "GET",
+    headers: {
+      "Accept": "application/json",
+      "User-Agent": "WolfieMaxDiscordBot/1.0 (Wikipedia search fallback)"
+    }
+  }, "Wikipedia");
+
+  const pages = Array.isArray(data?.query?.pages) ? data.query.pages : [];
+  return normalizeResults(
+    pages.sort((a, b) => (a.index ?? 999) - (b.index ?? 999)).map(page => ({
+      title: page.title,
+      url: page.fullurl,
+      content: page.extract
+    })),
+    "Wikipedia"
+  );
+}
+
 async function searchWeb(query) {
   const errors = [];
   if (process.env.TAVILY_API_KEY) {
@@ -122,6 +156,15 @@ async function searchWeb(query) {
     }
   } else {
     errors.push("SERPER_API_KEY is not configured");
+  }
+
+  try {
+    const results = await searchWikipedia(query);
+    if (results.length) return { query: String(query), provider: "Wikipedia", results };
+    errors.push("Wikipedia returned no usable results");
+  } catch (error) {
+    errors.push(error.message);
+    console.warn("[Wolfie Max] Wikipedia fallback search failed:", error.message);
   }
 
   const error = new Error("All web search providers failed: " + errors.join("; "));
