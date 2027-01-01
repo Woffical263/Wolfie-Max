@@ -2138,7 +2138,6 @@ async function detectRepeatedMessageSpam(message) {
   if (uniqueMentions.size >= 6) await alert("mass mentions", uniqueMentions.size + " distinct members mentioned in one message.");
   if (normalized.length < 8) return;
   const key = message.guild.id + ":" + message.author.id + ":" + normalized;
-  const now = Date.now();
   const recent = (recentMessagePatterns.get(key) || []).filter(timestamp => now - timestamp < 15000);
   recent.push(now);
   recentMessagePatterns.set(key, recent);
