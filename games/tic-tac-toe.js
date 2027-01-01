@@ -80,37 +80,52 @@ function playBotMove(gameId) {
 function renderPayload(game, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle) {
   const marks = { X: "❌", O: "⭕" };
   const rows = [];
+
   for (let row = 0; row < 3; row++) {
     const buttons = [];
     for (let col = 0; col < 3; col++) {
       const cell = row * 3 + col;
       const mark = game.board[cell];
-      const style = mark === "X" ? ButtonStyle.Danger : mark === "O" ? ButtonStyle.Primary : ButtonStyle.Secondary;
+      const isWinningCell = game.status === "won" && game.winningLine?.includes(cell);
+      const style = isWinningCell
+        ? ButtonStyle.Success
+        : mark === "X"
+          ? ButtonStyle.Danger
+          : mark === "O"
+            ? ButtonStyle.Primary
+            : ButtonStyle.Secondary;
+
       buttons.push(new ButtonBuilder()
         .setCustomId("wolfttt:" + game.id + ":" + cell)
-        .setLabel(mark ? marks[mark] : "\u200b")
+        .setLabel(mark ? marks[mark] : "·")
         .setStyle(style)
         .setDisabled(Boolean(mark) || game.status !== "playing"));
     }
     rows.push(new ActionRowBuilder().addComponents(buttons));
   }
-  let description;
+
+  let statusLine;
   if (game.status === "won") {
-    description = game.winnerId === game.player1Id
-      ? "🎉 **" + game.player1Name + " wins!**"
-      : "🏆 **" + game.player2Name + " wins!**";
+    const winnerName = game.winnerId === game.player1Id ? game.player1Name : game.player2Name;
+    statusLine = "🏆 **" + winnerName + " wins!**";
   } else if (game.status === "draw") {
-    description = "🤝 **It's a draw!**";
+    statusLine = "🤝 **It's a draw!**";
   } else {
-    const name = game.currentPlayerId === game.player1Id ? game.player1Name : game.player2Name;
-    const mark = game.currentPlayerId === game.player1Id ? "❌" : "⭕";
-    description = "**" + name + "'s turn** (" + mark + ")";
+    const isPlayerOne = game.currentPlayerId === game.player1Id;
+    const currentName = isPlayerOne ? game.player1Name : game.player2Name;
+    const currentMark = isPlayerOne ? "❌" : "⭕";
+    statusLine = "🎯 **" + currentName + "'s turn**  " + currentMark;
   }
+
   const embed = new EmbedBuilder()
     .setColor(game.status === "won" ? 0x2ecc71 : game.status === "draw" ? 0xf1c40f : 0x5865f2)
-    .setTitle("⭕ Tic-Tac-Toe")
-    .setDescription("❌ **X:** " + game.player1Name + "\n⭕ **O:** " + game.player2Name + "\n\n" + description)
-    .setFooter({ text: "Game controls • Games expire after 30 minutes" });
+    .setTitle("Tic-Tac-Toe")
+    .setDescription(
+      "**❌ " + game.player1Name + "**  vs  **⭕ " + game.player2Name + "**\n\n" +
+      statusLine
+    )
+    .setFooter({ text: "WOLFIE MAX  •  TIC-TAC-TOE" });
+
   return { embeds: [embed], components: rows };
 }
 
