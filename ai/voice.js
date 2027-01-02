@@ -6,7 +6,6 @@ const {
   VoiceConnectionStatus,
   EndBehaviorType,
   StreamType,
-  demuxProbe,
   entersState
 } = require("@discordjs/voice");
 const prism = require("prism-media");
@@ -150,9 +149,48 @@ function splitSpeech(text) {
 const OPENVIBE_API_BASE = "https://openvibe.tools/api/v1";
 const OPENVIBE_CONVERSION_TIMEOUT_MS = 120000;
 
-function getOpenVibeAuthHeaders(extra = {}) {
-  const token = process.env.OPENVIBE_API_TOKEN;
-  if (!token) throw new Error("OPENVIBE_API_TOKEN is not configured.");
+let openVibeToken = null;
+let openVibeTokenExpiresAt = 0;
+let openVibeTokenRequest = null;
+
+async function getOpenVibeAccessToken(signal) {
+  const appId = process.env.OPENVIBE_APP_ID;
+  const appSecret = process.env.OPENVIBE_APP_SECRET;
+  if (!appId || !appSecret) throw new Error("OPENVIBE_APP_ID and OPENVIBE_APP_SECRET must both be configured.");
+  if (openVibeToken && Date.now() < openVibeTokenExpiresAt - 60000) return openVibeToken;
+  if (openVibeTokenRequest) return openVibeTokenRequest;
+  openVibeTokenRequest = (async () => {
+    const body = new URLSearchParams({
+      grant_type: "client_credentials",
+      client_id: appId,
+      client_secret: appSecret,
+      audience: "openvibe.tools",
+      scope: "tools.tool.run"
+    });
+    const response = await fetch("https://openvibe.network/oauth/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+      body,
+      signal: signal || AbortSignal.timeout(15000)
+    });
+    const raw = await response.text();
+    let data = {};
+    try { data = raw ? JSON.parse(raw) : {}; } catch {}
+    if (!response.ok || !data.access_token) {
+      const detail = String(data.detail || data.error_description || data.error || raw || "No access token returned.").slice(0, 400);
+      throw new Error("OpenVibe token exchange returned HTTP " + response.status + ": " + detail);
+    }
+    const expiresIn = Math.max(60, Number(data.expires_in) || 300);
+    openVibeToken = data.access_token;
+    openVibeTokenExpiresAt = Date.now() + expiresIn * 1000;
+    return openVibeToken;
+  })();
+  try { return await openVibeTokenRequest; }
+  finally { openVibeTokenRequest = null; }
+}
+
+async function getOpenVibeAuthHeaders(extra = {}, signal) {
+  const token = await getOpenVibeAccessToken(signal);
   return { Authorization: "Bearer " + token, ...extra };
 }
 
@@ -181,9 +219,8 @@ function getJobState(value, depth = 0) {
 }
 
 async function waitForOpenVibeJob(jobId, signal) {
-  const token = process.env.OPENVIBE_API_TOKEN;
   const response = await fetch(OPENVIBE_API_BASE + "/jobs/" + encodeURIComponent(jobId) + "/events", {
-    headers: getOpenVibeAuthHeaders({ Accept: "text/event-stream" }),
+    headers: await getOpenVibeAuthHeaders({ Accept: "text/event-stream" }, signal),
     signal
   });
   if (!response.ok) {
@@ -245,7 +282,7 @@ async function waitForOpenVibeJob(jobId, signal) {
 }
 
 async function convertWithOpenVibe(inputBuffer, filename, signal) {
-  if (!process.env.OPENVIBE_API_TOKEN) return null;
+  if (!(process.env.OPENVIBE_APP_ID && process.env.OPENVIBE_APP_SECRET)) return null;
 
   const form = new FormData();
   const extension = path.extname(filename).toLowerCase();
@@ -259,10 +296,10 @@ async function convertWithOpenVibe(inputBuffer, filename, signal) {
 
   const response = await fetch(OPENVIBE_API_BASE + "/tools/opus/run", {
     method: "POST",
-    headers: getOpenVibeAuthHeaders({
+    headers: await getOpenVibeAuthHeaders({
       Accept: "application/json",
       "Idempotency-Key": randomUUID()
-    }),
+    }, signal),
     body: form,
     signal
   });
@@ -292,7 +329,7 @@ async function convertWithOpenVibe(inputBuffer, filename, signal) {
   // File jobs expose their output through the owner's job-files endpoint.
   if (jobId) {
     const fileResponse = await fetch(OPENVIBE_API_BASE + "/jobs/" + encodeURIComponent(jobId) + "/files/0", {
-      headers: getOpenVibeAuthHeaders({ Accept: "application/octet-stream" }),
+      headers: await getOpenVibeAuthHeaders({ Accept: "application/octet-stream" }, signal),
       signal
     });
     if (!fileResponse.ok) {
@@ -310,7 +347,7 @@ async function convertWithOpenVibe(inputBuffer, filename, signal) {
   if (fileUrl) {
     const absoluteUrl = new URL(fileUrl, "https://openvibe.tools").toString();
     const fileResponse = await fetch(absoluteUrl, {
-      headers: getOpenVibeAuthHeaders({ Accept: "application/octet-stream" }),
+      headers: await getOpenVibeAuthHeaders({ Accept: "application/octet-stream" }, signal),
       signal
     });
     if (!fileResponse.ok) throw new Error("Could not download OpenVibe's inline converted file (HTTP " + fileResponse.status + ").");
@@ -389,7 +426,7 @@ async function startMusicTrack(session, track) {
     if (session.closed || music.current !== track || controller.signal.aborted) return;
 
     let playbackBuffer = originalBuffer;
-    if (process.env.OPENVIBE_API_TOKEN) {
+    if ((process.env.OPENVIBE_APP_ID && process.env.OPENVIBE_APP_SECRET)) {
       try {
         console.log("[Wolfie Music] Sending " + track.title + " to OpenVibe for Opus conversion.");
         const converted = await convertWithOpenVibe(originalBuffer, track.title, AbortSignal.any([
@@ -411,12 +448,15 @@ async function startMusicTrack(session, track) {
 
     // Probe the actual container/codec from memory. This also keeps the
     // original upload available if the remote conversion service is unavailable.
-    const probed = await demuxProbe(Readable.from([playbackBuffer], { objectMode: false }));
+    // Avoid the stream probe here; some discord.js voice versions reject
+    // in-memory upload streams as object-mode. OpenVibe returns Ogg/Opus,
+    // while local fallback feeds the original bytes directly into FFmpeg.
+    const playbackStream = Readable.from([playbackBuffer], { objectMode: false });
     if (session.closed || music.current !== track || controller.signal.aborted) {
-      probed.stream.destroy();
+      playbackStream.destroy();
       return;
     }
-    track.inputStream = probed.stream;
+    track.inputStream = playbackStream;
 
     const failTrack = error => {
       if (controller.signal.aborted || session.closed || music.current !== track) return;
@@ -429,14 +469,15 @@ async function startMusicTrack(session, track) {
       stopMusicProcess(track);
       playNextMusic(session);
     };
-    probed.stream.once("error", failTrack);
+    playbackStream.once("error", failTrack);
 
-    const canPassthrough = probed.type === StreamType.OggOpus || probed.type === StreamType.WebmOpus;
+    const originalExtension = path.extname(track.title).toLowerCase();
+    const canPassthrough = track.convertedBy === "openvibe" || [".opus", ".ogg", ".oga"].includes(originalExtension);
     let resource;
 
     if (canPassthrough) {
       console.log("[Wolfie Music] Opus passthrough for " + track.title + " (" + probed.type + "); FFmpeg encoding skipped.");
-      resource = createAudioResource(probed.stream, { inputType: probed.type });
+      resource = createAudioResource(playbackStream, { inputType: StreamType.OggOpus });
       track.durationTimer = setTimeout(() => {
         if (music.current === track && !session.closed) {
           console.warn("[Wolfie Music] Maximum track duration reached; advancing queue.");
@@ -444,7 +485,7 @@ async function startMusicTrack(session, track) {
         }
       }, MAX_UPLOAD_SECONDS * 1000);
     } else {
-      console.log("[Wolfie Music] " + track.title + ": " + probed.type + " input; using local FFmpeg fallback encoding.");
+      console.log("[Wolfie Music] " + track.title + ": using local FFmpeg fallback encoding.");
       if (!ffmpegPath) throw new Error("FFmpeg is unavailable.");
 
       const ffmpeg = spawn(ffmpegPath, [
@@ -472,7 +513,7 @@ async function startMusicTrack(session, track) {
       });
 
       resource = createAudioResource(ffmpeg.stdout, { inputType: StreamType.OggOpus });
-      pipeline(probed.stream, ffmpeg.stdin).catch(error => {
+      pipeline(playbackStream, ffmpeg.stdin).catch(error => {
         if (error?.code === "EPIPE") return;
         failTrack(error);
       });
