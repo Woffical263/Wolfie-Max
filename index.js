@@ -953,6 +953,7 @@ async function processUserRequest(target, guild, userId, prompt, member, current
     const pending = pendingActions.get(key);
     if (Date.now() > pending.expiresAt) pendingActions.delete(key);
     else if (/^(yes|y|confirm|do it|go ahead)$/i.test(prompt.trim())) {
+      if (guild && !member?.permissions?.has(PermissionFlagsBits.ManageGuild)) return { text: "You need **Manage Server** permission to approve server-management actions." };
       pendingActions.delete(key);
       if (pending.kind === "multi_step") {
         const completed = [];
@@ -1148,6 +1149,9 @@ async function processUserRequest(target, guild, userId, prompt, member, current
   const roleActions = ["create_role", "rename_role", "delete_role", "assign_role", "remove_role", "set_role_permission", "move_role"];
   const moderationActions = ["timeout_member", "kick_member", "ban_member"];
   const supportedActions = [...channelActions, ...roleActions, ...moderationActions, "set_channel_role_permission"];
+  if ((supportedActions.includes(action) || action === "multi_step") && !member?.permissions?.has(PermissionFlagsBits.ManageGuild)) {
+    return { text: "You need **Manage Server** permission to ask me to make server-management changes." };
+  }
   if (action === "multi_step") {
     const allowed = ["create_text_channel", "create_voice_channel", "create_stage_channel", "create_spoiler_channel", "create_category", "rename_channel", "edit_channel", "move_channel", "create_role", "rename_role", "move_role", "set_role_permission", "set_channel_role_permission"];
     const steps = Array.isArray(plan.steps) ? plan.steps : [];
