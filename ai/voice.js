@@ -6,6 +6,7 @@ const {
   VoiceConnectionStatus,
   EndBehaviorType,
   StreamType,
+  demuxProbe,
   entersState
 } = require("@discordjs/voice");
 const prism = require("prism-media");
@@ -146,12 +147,12 @@ function splitSpeech(text) {
 
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 const MAX_UPLOAD_SECONDS = 300;
-const ALLOWED_AUDIO_EXTENSIONS = new Set([".mp3", ".wav", ".ogg", ".oga", ".m4a", ".aac", ".flac"]);
+const ALLOWED_AUDIO_EXTENSIONS = new Set([".mp3", ".wav", ".ogg", ".oga", ".opus", ".webm", ".m4a", ".aac", ".flac"]);
 
 function validateMusicAttachment(attachment) {
   if (!attachment?.url || !attachment.name) throw new Error("Attach an audio file to the command.");
   const extension = path.extname(attachment.name).toLowerCase();
-  if (!ALLOWED_AUDIO_EXTENSIONS.has(extension)) throw new Error("Supported formats: MP3, WAV, OGG, M4A, AAC, and FLAC.");
+  if (!ALLOWED_AUDIO_EXTENSIONS.has(extension)) throw new Error("Supported formats: MP3, WAV, OGG/Opus, WebM, M4A, AAC, and FLAC.");
   if (!Number.isFinite(attachment.size) || attachment.size <= 0 || attachment.size > MAX_UPLOAD_BYTES) {
     throw new Error("Upload must be between 1 byte and 20 MB.");
   }
@@ -159,7 +160,12 @@ function validateMusicAttachment(attachment) {
 
 function stopMusicProcess(track) {
   if (!track) return;
+  if (track.durationTimer) clearTimeout(track.durationTimer);
+  track.durationTimer = null;
   if (track.abortController) track.abortController.abort();
+  for (const stream of [track.inputStream, track.limitedStream, track.downloadStream]) {
+    if (stream && !stream.destroyed) stream.destroy();
+  }
   if (track.ffmpeg && !track.ffmpeg.killed) track.ffmpeg.kill("SIGKILL");
 }
 
@@ -167,46 +173,91 @@ async function startMusicTrack(session, track) {
   const music = session.music;
   const controller = new AbortController();
   track.abortController = controller;
+
   try {
     const response = await fetch(track.url, { signal: controller.signal });
     if (!response.ok) throw new Error("Discord attachment download failed (HTTP " + response.status + ").");
     if (!response.body) throw new Error("Discord did not provide a readable upload stream.");
     if (session.closed || music.current !== track || controller.signal.aborted) return;
-    if (!ffmpegPath) throw new Error("FFmpeg is unavailable.");
 
-    const ffmpeg = spawn(ffmpegPath, [
-      "-hide_banner", "-loglevel", "error", "-re", "-i", "pipe:0",
-      "-t", String(MAX_UPLOAD_SECONDS), "-vn", "-ac", "2", "-ar", "48000",
-      "-c:a", "libopus", "-compression_level", "5", "-b:a", "96k",
-      "-vbr", "on", "-application", "audio", "-f", "ogg", "pipe:1"
-    ], { stdio: ["pipe", "pipe", "pipe"] });
-    track.ffmpeg = ffmpeg;
-
-    let inputBytes = 0;
-    let stderr = "";
+    // Probe the actual container/codec rather than trusting the filename.
+    // Ogg Opus and WebM Opus can be demuxed directly by @discordjs/voice.
+    const downloadStream = Readable.fromWeb(response.body);
     const limiter = new Transform({
       transform(chunk, encoding, callback) {
-        inputBytes += chunk.length;
-        if (inputBytes > MAX_UPLOAD_BYTES) return callback(new Error("Upload exceeds the 20 MB limit."));
+        track.inputBytes = (track.inputBytes || 0) + chunk.length;
+        if (track.inputBytes > MAX_UPLOAD_BYTES) {
+          return callback(new Error("Upload exceeds the 20 MB limit."));
+        }
         callback(null, chunk);
       }
     });
-    ffmpeg.stderr.on("data", chunk => {
-      if (stderr.length < 1500) stderr += chunk.toString("utf8").slice(0, 1500 - stderr.length);
-    });
-    ffmpeg.once("error", error => console.warn("[Wolfie Music] FFmpeg failed:", error.message));
-    ffmpeg.once("close", code => {
-      if (code !== 0 && !controller.signal.aborted && music.current === track) {
-        console.warn("[Wolfie Music] Track conversion exited with code " + code + (stderr ? ": " + stderr : ""));
-        if (music.idleHandler) session.player.removeListener(AudioPlayerStatus.Idle, music.idleHandler);
-        music.idleHandler = null;
-        music.current = null;
-        music.resource = null;
-        playNextMusic(session);
-      }
-    });
+    track.downloadStream = downloadStream;
+    track.limitedStream = downloadStream.pipe(limiter);
 
-    music.resource = createAudioResource(ffmpeg.stdout, { inputType: StreamType.OggOpus });
+    const probed = await demuxProbe(track.limitedStream);
+    if (session.closed || music.current !== track || controller.signal.aborted) {
+      probed.stream.destroy();
+      return;
+    }
+    track.inputStream = probed.stream;
+
+    const canPassthrough = probed.type === StreamType.OggOpus || probed.type === StreamType.WebmOpus;
+    let resource;
+
+    if (canPassthrough) {
+      console.log("[Wolfie Music] Opus passthrough for " + track.title + " (" + probed.type + "); FFmpeg encoding skipped.");
+      resource = createAudioResource(probed.stream, { inputType: probed.type });
+      // The normal FFmpeg path enforces this limit with -t. Keep the same
+      // maximum duration when playing already-encoded Opus directly.
+      track.durationTimer = setTimeout(() => {
+        if (music.current === track && !session.closed) {
+          console.warn("[Wolfie Music] Maximum track duration reached; advancing queue.");
+          session.player.stop(true);
+        }
+      }, MAX_UPLOAD_SECONDS * 1000);
+    } else {
+      if (!ffmpegPath) throw new Error("FFmpeg is unavailable.");
+
+      const ffmpeg = spawn(ffmpegPath, [
+        "-hide_banner", "-loglevel", "error", "-re", "-i", "pipe:0",
+        "-t", String(MAX_UPLOAD_SECONDS), "-map", "0:a:0", "-vn", "-sn", "-dn",
+        "-ac", "2", "-ar", "48000",
+        "-c:a", "libopus", "-compression_level", "2", "-b:a", "96k",
+        "-vbr", "on", "-application", "audio", "-f", "ogg", "pipe:1"
+      ], { stdio: ["pipe", "pipe", "pipe"] });
+      track.ffmpeg = ffmpeg;
+
+      let stderr = "";
+      ffmpeg.stderr.on("data", chunk => {
+        if (stderr.length < 1500) stderr += chunk.toString("utf8").slice(0, 1500 - stderr.length);
+      });
+      ffmpeg.once("error", error => {
+        console.warn("[Wolfie Music] FFmpeg failed:", error.message);
+      });
+      ffmpeg.once("close", code => {
+        if (code !== 0 && !controller.signal.aborted && music.current === track) {
+          console.warn("[Wolfie Music] Track conversion exited with code " + code + (stderr ? ": " + stderr : ""));
+          if (music.idleHandler) session.player.removeListener(AudioPlayerStatus.Idle, music.idleHandler);
+          music.idleHandler = null;
+          music.current = null;
+          music.resource = null;
+          session.player.stop(true);
+          stopMusicProcess(track);
+          playNextMusic(session);
+        }
+      });
+
+      resource = createAudioResource(ffmpeg.stdout, { inputType: StreamType.OggOpus });
+      pipeline(probed.stream, ffmpeg.stdin).catch(error => {
+        if (!controller.signal.aborted && music.current === track) {
+          console.warn("[Wolfie Music] Upload stream failed:", error.message);
+          stopMusicProcess(track);
+        }
+      });
+    }
+
+    music.resource = resource;
     const onIdle = () => {
       session.player.removeListener(AudioPlayerStatus.Idle, onIdle);
       if (music.current === track) music.current = null;
@@ -217,14 +268,7 @@ async function startMusicTrack(session, track) {
     };
     music.idleHandler = onIdle;
     session.player.once(AudioPlayerStatus.Idle, onIdle);
-    session.player.play(music.resource);
-
-    pipeline(Readable.fromWeb(response.body), limiter, ffmpeg.stdin).catch(error => {
-      if (!controller.signal.aborted) {
-        console.warn("[Wolfie Music] Upload stream failed:", error.message);
-        stopMusicProcess(track);
-      }
-    });
+    session.player.play(resource);
   } catch (error) {
     if (controller.signal.aborted || session.closed || music.current !== track) return;
     console.warn("[Wolfie Music] Could not start track:", error.message);
