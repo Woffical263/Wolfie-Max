@@ -145,28 +145,54 @@ function splitSpeech(text) {
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 const MAX_UPLOAD_SECONDS = 300;
 const ALLOWED_AUDIO_EXTENSIONS = new Set([".mp3", ".wav", ".ogg", ".oga", ".m4a", ".aac", ".flac"]);
-function convertUploadToWav(input) {
+function convertUploadToOpus(input) {
   if (!ffmpegPath) throw new Error("FFmpeg is unavailable.");
   return new Promise((resolve, reject) => {
-    const ffmpeg = spawn(ffmpegPath, ["-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-t", String(MAX_UPLOAD_SECONDS), "-vn", "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", "-f", "wav", "pipe:1"], { stdio: ["pipe", "pipe", "pipe"] });
-    const output = []; let total = 0; let failed = false;
-    ffmpeg.stdout.on("data", chunk => { total += chunk.length; if (total > 60 * 1024 * 1024) { failed = true; ffmpeg.kill("SIGKILL"); reject(new Error("Converted audio is too large.")); } else output.push(chunk); });
+    // Keep queued audio in compact Opus form instead of expanding every upload
+    // into a large, uncompressed WAV buffer.
+    const ffmpeg = spawn(ffmpegPath, [
+      "-hide_banner", "-loglevel", "error", "-i", "pipe:0",
+      "-t", String(MAX_UPLOAD_SECONDS), "-vn", "-ac", "2", "-ar", "48000",
+      "-c:a", "libopus", "-b:a", "96k", "-vbr", "on", "-application", "audio",
+      "-f", "ogg", "pipe:1"
+    ], { stdio: ["pipe", "pipe", "pipe"] });
+    const output = [];
+    const errors = [];
+    let total = 0;
+    let failed = false;
+    ffmpeg.stdout.on("data", chunk => {
+      total += chunk.length;
+      if (total > MAX_UPLOAD_BYTES) {
+        failed = true;
+        ffmpeg.kill("SIGKILL");
+        reject(new Error("Converted audio is too large."));
+      } else output.push(chunk);
+    });
+    ffmpeg.stderr.on("data", chunk => {
+      if (Buffer.concat(errors).length < 2000) errors.push(chunk);
+    });
     ffmpeg.once("error", reject);
-    ffmpeg.once("close", code => { if (failed) return; if (code === 0 && output.length) resolve(Buffer.concat(output)); else reject(new Error("Could not decode audio. Supported formats: MP3, WAV, OGG, M4A, AAC, FLAC.")); });
+    ffmpeg.once("close", code => {
+      if (failed) return;
+      if (code === 0 && output.length) resolve(Buffer.concat(output));
+      else reject(new Error("Could not decode audio. Supported formats: MP3, WAV, OGG, M4A, AAC, FLAC." +
+        (errors.length ? " " + Buffer.concat(errors).toString("utf8").slice(0, 250) : "")));
+    });
     ffmpeg.stdin.on("error", () => {});
     ffmpeg.stdin.end(input);
   });
 }
 async function prepareUploadedTrack(attachment, requester) {
   if (!attachment?.url || !attachment.name) throw new Error("Attach an audio file to the command.");
-  const extension = require("node:path").extname(attachment.name).toLowerCase();
+  const extension = path.extname(attachment.name).toLowerCase();
   if (!ALLOWED_AUDIO_EXTENSIONS.has(extension)) throw new Error("Supported formats: MP3, WAV, OGG, M4A, AAC, and FLAC.");
   if (attachment.size > MAX_UPLOAD_BYTES) throw new Error("Upload limit is 20 MB.");
-  const response = await fetch(attachment.url, { signal: AbortSignal.timeout(20000) });
+  const response = await fetch(attachment.url, { signal: AbortSignal.timeout(45000) });
   if (!response.ok) throw new Error("Discord attachment download failed (HTTP " + response.status + ").");
   const bytes = Buffer.from(await response.arrayBuffer());
   if (!bytes.length || bytes.length > MAX_UPLOAD_BYTES) throw new Error("The file is empty or exceeds 20 MB.");
-  return { title: attachment.name.slice(0, 100), requester: String(requester || "Unknown"), wav: await convertUploadToWav(bytes) };
+  const opus = await convertUploadToOpus(bytes);
+  return { title: attachment.name.slice(0, 100), requester: String(requester || "Unknown"), opus };
 }
 function playNextMusic(session) {
   const music = session.music;
@@ -174,7 +200,7 @@ function playNextMusic(session) {
   const track = music.queue.shift();
   if (!track) { music.current = null; music.resource = null; return; }
   music.current = track;
-  music.resource = createAudioResource(Readable.from([track.wav]), { inputType: StreamType.Arbitrary });
+  music.resource = createAudioResource(Readable.from([track.opus]), { inputType: StreamType.OggOpus });
   const onIdle = () => {
     session.player.removeListener(AudioPlayerStatus.Idle, onIdle);
     if (music.current === track) music.current = null;
