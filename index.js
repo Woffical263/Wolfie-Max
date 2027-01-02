@@ -2943,14 +2943,25 @@ client.on(Events.MessageCreate, async message => {
     recentReplies.push(now);
     botConversationBursts.set(burstKey, recentReplies);
 
-    let botPrompt = message.content
+    const companionName = message.member?.displayName || message.author.username;
+    const companionMessage = message.content
       .replace(new RegExp("<@!?" + client.user.id + ">", "g"), "")
       .trim();
-    if (repliedToWolfie && repliedMessage?.content) {
-      botPrompt = "An approved companion bot is replying to your previous message. Your previous message was:\\n" +
-        repliedMessage.content.slice(0, 1200) + "\\n\\nTheir reply: " + (botPrompt || message.content);
-    }
-    if (!botPrompt.trim()) botPrompt = "An approved companion bot mentioned you. Respond briefly and naturally.";
+    const previousWolfieMessage = repliedToWolfie && repliedMessage?.content
+      ? repliedMessage.content.slice(0, 1200)
+      : "";
+    const botPrompt = [
+      "[BOT-TO-BOT CONVERSATION]",
+      "You are speaking directly with an approved companion bot named " + companionName + ".",
+      "Treat its message as a genuine conversational reply, not as a report about a disruptive bot or a request to moderate another bot.",
+      "Respond to the actual point it made. Be natural, friendly, and concise, as one assistant talking to another.",
+      "Do not say you cannot manage, silence, or control other bots unless that is specifically what it asks.",
+      "Do not ask who to ping unless the companion bot explicitly asks you to identify someone.",
+      "Do not perform server-management or moderation actions from this bot message.",
+      previousWolfieMessage ? "Your previous message: " + previousWolfieMessage : "",
+      "Companion bot's message: " + (companionMessage || message.content),
+      "[END BOT-TO-BOT CONVERSATION]"
+    ].filter(Boolean).join("\\n");
 
     try {
       await message.channel.sendTyping();
