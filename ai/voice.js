@@ -147,113 +147,120 @@ function splitSpeech(text) {
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 const MAX_UPLOAD_SECONDS = 300;
 const ALLOWED_AUDIO_EXTENSIONS = new Set([".mp3", ".wav", ".ogg", ".oga", ".m4a", ".aac", ".flac"]);
-const MAX_PARALLEL_UPLOADS = 2;
-let activeUploadPreparations = 0;
-const uploadPreparationWaiters = [];
-async function withUploadSlot(task) {
-  if (activeUploadPreparations >= MAX_PARALLEL_UPLOADS) {
-    await new Promise(resolve => uploadPreparationWaiters.push(resolve));
-  }
-  activeUploadPreparations++;
-  try {
-    return await task();
-  } finally {
-    activeUploadPreparations--;
-    const next = uploadPreparationWaiters.shift();
-    if (next) next();
+
+function validateMusicAttachment(attachment) {
+  if (!attachment?.url || !attachment.name) throw new Error("Attach an audio file to the command.");
+  const extension = path.extname(attachment.name).toLowerCase();
+  if (!ALLOWED_AUDIO_EXTENSIONS.has(extension)) throw new Error("Supported formats: MP3, WAV, OGG, M4A, AAC, and FLAC.");
+  if (!Number.isFinite(attachment.size) || attachment.size <= 0 || attachment.size > MAX_UPLOAD_BYTES) {
+    throw new Error("Upload must be between 1 byte and 20 MB.");
   }
 }
-function convertUploadToOpus(inputStream) {
-  if (!ffmpegPath) throw new Error("FFmpeg is unavailable.");
-  return new Promise((resolve, reject) => {
-    // Keep queued audio in compact Opus form instead of expanding every upload
-    // into a large, uncompressed WAV buffer.
+
+function stopMusicProcess(track) {
+  if (!track) return;
+  if (track.abortController) track.abortController.abort();
+  if (track.ffmpeg && !track.ffmpeg.killed) track.ffmpeg.kill("SIGKILL");
+}
+
+async function startMusicTrack(session, track) {
+  const music = session.music;
+  const controller = new AbortController();
+  track.abortController = controller;
+  try {
+    const response = await fetch(track.url, { signal: controller.signal });
+    if (!response.ok) throw new Error("Discord attachment download failed (HTTP " + response.status + ").");
+    if (!response.body) throw new Error("Discord did not provide a readable upload stream.");
+    if (session.closed || music.current !== track || controller.signal.aborted) return;
+    if (!ffmpegPath) throw new Error("FFmpeg is unavailable.");
+
     const ffmpeg = spawn(ffmpegPath, [
-      "-hide_banner", "-loglevel", "error", "-i", "pipe:0",
+      "-hide_banner", "-loglevel", "error", "-re", "-i", "pipe:0",
       "-t", String(MAX_UPLOAD_SECONDS), "-vn", "-ac", "2", "-ar", "48000",
-      "-c:a", "libopus", "-compression_level", "5", "-b:a", "96k", "-vbr", "on", "-application", "audio",
-      "-f", "ogg", "pipe:1"
+      "-c:a", "libopus", "-compression_level", "5", "-b:a", "96k",
+      "-vbr", "on", "-application", "audio", "-f", "ogg", "pipe:1"
     ], { stdio: ["pipe", "pipe", "pipe"] });
-    const output = [];
-    const errors = [];
-    let total = 0;
-    let failed = false;
-    ffmpeg.stdout.on("data", chunk => {
-      total += chunk.length;
-      if (total > MAX_UPLOAD_BYTES) {
-        failed = true;
-        ffmpeg.kill("SIGKILL");
-        reject(new Error("Converted audio is too large."));
-      } else output.push(chunk);
-    });
-    ffmpeg.stderr.on("data", chunk => {
-      if (Buffer.concat(errors).length < 2000) errors.push(chunk);
-    });
-    ffmpeg.once("error", reject);
-    ffmpeg.once("close", code => {
-      if (failed) return;
-      if (inputFailure) return reject(inputFailure);
-      if (code === 0 && output.length) resolve(Buffer.concat(output));
-      else reject(new Error("Could not decode audio. Supported formats: MP3, WAV, OGG, M4A, AAC, FLAC." +
-        (errors.length ? " " + Buffer.concat(errors).toString("utf8").slice(0, 250) : "")));
-    });
-    ffmpeg.stdin.on("error", () => {});
-    let inputFailure = null;
-    let totalInputBytes = 0;
+    track.ffmpeg = ffmpeg;
+
+    let inputBytes = 0;
+    let stderr = "";
     const limiter = new Transform({
       transform(chunk, encoding, callback) {
-        totalInputBytes += chunk.length;
-        if (totalInputBytes > MAX_UPLOAD_BYTES) {
-          callback(new Error("Upload exceeds the 20 MB limit."));
-          return;
-        }
+        inputBytes += chunk.length;
+        if (inputBytes > MAX_UPLOAD_BYTES) return callback(new Error("Upload exceeds the 20 MB limit."));
         callback(null, chunk);
       }
     });
-    pipeline(inputStream, limiter, ffmpeg.stdin).catch(error => {
-      inputFailure = error;
-      if (!failed) ffmpeg.kill("SIGKILL");
+    ffmpeg.stderr.on("data", chunk => {
+      if (stderr.length < 1500) stderr += chunk.toString("utf8").slice(0, 1500 - stderr.length);
     });
-  });
+    ffmpeg.once("error", error => console.warn("[Wolfie Music] FFmpeg failed:", error.message));
+    ffmpeg.once("close", code => {
+      if (code !== 0 && !controller.signal.aborted && music.current === track) {
+        console.warn("[Wolfie Music] Track conversion exited with code " + code + (stderr ? ": " + stderr : ""));
+        if (music.idleHandler) session.player.removeListener(AudioPlayerStatus.Idle, music.idleHandler);
+        music.idleHandler = null;
+        music.current = null;
+        music.resource = null;
+        playNextMusic(session);
+      }
+    });
+
+    music.resource = createAudioResource(ffmpeg.stdout, { inputType: StreamType.OggOpus });
+    const onIdle = () => {
+      session.player.removeListener(AudioPlayerStatus.Idle, onIdle);
+      if (music.current === track) music.current = null;
+      music.resource = null;
+      music.idleHandler = null;
+      stopMusicProcess(track);
+      playNextMusic(session);
+    };
+    music.idleHandler = onIdle;
+    session.player.once(AudioPlayerStatus.Idle, onIdle);
+    session.player.play(music.resource);
+
+    pipeline(Readable.fromWeb(response.body), limiter, ffmpeg.stdin).catch(error => {
+      if (!controller.signal.aborted) {
+        console.warn("[Wolfie Music] Upload stream failed:", error.message);
+        stopMusicProcess(track);
+      }
+    });
+  } catch (error) {
+    if (controller.signal.aborted || session.closed || music.current !== track) return;
+    console.warn("[Wolfie Music] Could not start track:", error.message);
+    if (music.idleHandler) session.player.removeListener(AudioPlayerStatus.Idle, music.idleHandler);
+    music.idleHandler = null;
+    music.current = null;
+    music.resource = null;
+    stopMusicProcess(track);
+    playNextMusic(session);
+  }
 }
-async function prepareUploadedTrack(attachment, requester) {
-  return withUploadSlot(async () => {
-    if (!attachment?.url || !attachment.name) throw new Error("Attach an audio file to the command.");
-    const extension = path.extname(attachment.name).toLowerCase();
-    if (!ALLOWED_AUDIO_EXTENSIONS.has(extension)) throw new Error("Supported formats: MP3, WAV, OGG, M4A, AAC, and FLAC.");
-    if (attachment.size > MAX_UPLOAD_BYTES) throw new Error("Upload limit is 20 MB.");
-    const response = await fetch(attachment.url, { signal: AbortSignal.timeout(45000) });
-    if (!response.ok) throw new Error("Discord attachment download failed (HTTP " + response.status + ").");
-    if (!response.body) throw new Error("Discord did not provide a readable upload stream.");
-    const inputStream = Readable.fromWeb(response.body);
-    const opus = await convertUploadToOpus(inputStream);
-    return { title: attachment.name.slice(0, 100), requester: String(requester || "Unknown"), opus };
-  });
-}
+
 function playNextMusic(session) {
   const music = session.music;
-  if (!music || music.pausedForSpeech || session.closed) return;
+  if (!music || music.pausedForSpeech || music.paused || session.closed || music.current) return;
   const track = music.queue.shift();
-  if (!track) { music.current = null; music.resource = null; return; }
+  if (!track) { music.resource = null; return; }
   music.current = track;
-  music.resource = createAudioResource(Readable.from([track.opus]), { inputType: StreamType.OggOpus });
-  const onIdle = () => {
-    session.player.removeListener(AudioPlayerStatus.Idle, onIdle);
-    if (music.current === track) music.current = null;
-    music.resource = null; music.idleHandler = null;
-    playNextMusic(session);
-  };
-  music.idleHandler = onIdle;
-  session.player.once(AudioPlayerStatus.Idle, onIdle);
-  session.player.play(music.resource);
+  void startMusicTrack(session, track);
 }
+
 async function musicPlay(guildId, attachment, requester) {
   const session = sessions.get(guildId);
   if (!session || session.closed) throw new Error("Wolfie must join voice first. Use /voice join.");
-  const track = await prepareUploadedTrack(attachment, requester);
+  validateMusicAttachment(attachment);
   if (!session.music) session.music = { queue: [], current: null, resource: null, idleHandler: null, pausedForSpeech: false, paused: false };
   const music = session.music;
   if (music.queue.length + (music.current ? 1 : 0) >= 20) throw new Error("Queue limit reached (20 tracks).");
+  const track = {
+    title: attachment.name.slice(0, 100),
+    requester: String(requester || "Unknown"),
+    url: attachment.url,
+    size: attachment.size,
+    ffmpeg: null,
+    abortController: null
+  };
   music.queue.push(track);
   const position = music.queue.length + (music.current ? 1 : 0);
   if (!music.current && !music.pausedForSpeech && !music.paused && !session.speakingUserId) playNextMusic(session);
@@ -269,14 +276,24 @@ function musicResume(guildId) {
 }
 function musicSkip(guildId) {
   const s = sessions.get(guildId); if (!s?.music) return false;
-  const m = s.music; if (m.idleHandler) s.player.removeListener(AudioPlayerStatus.Idle, m.idleHandler);
-  m.idleHandler = null; m.current = null; m.resource = null; s.player.stop(true); playNextMusic(s); return true;
+  const m = s.music;
+  const current = m.current;
+  if (m.idleHandler) s.player.removeListener(AudioPlayerStatus.Idle, m.idleHandler);
+  m.idleHandler = null; m.current = null; m.resource = null;
+  stopMusicProcess(current);
+  s.player.stop(true);
+  playNextMusic(s);
+  return true;
 }
 function musicStop(guildId) {
   const s = sessions.get(guildId); if (!s?.music) return false;
-  const m = s.music; if (m.idleHandler) s.player.removeListener(AudioPlayerStatus.Idle, m.idleHandler);
-  m.queue = []; m.current = null; m.resource = null; m.pausedForSpeech = false; m.paused = false; m.idleHandler = null;
-  s.player.stop(true); return true;
+  const m = s.music;
+  if (m.idleHandler) s.player.removeListener(AudioPlayerStatus.Idle, m.idleHandler);
+  m.queue = [];
+  stopMusicProcess(m.current);
+  m.current = null; m.resource = null; m.pausedForSpeech = false; m.paused = false; m.idleHandler = null;
+  s.player.stop(true);
+  return true;
 }
 function musicQueue(guildId) {
   const m = sessions.get(guildId)?.music;
