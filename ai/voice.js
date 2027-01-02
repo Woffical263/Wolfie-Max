@@ -9,7 +9,8 @@ const {
   entersState
 } = require("@discordjs/voice");
 const prism = require("prism-media");
-const { Readable } = require("node:stream");
+const { Readable, Transform } = require("node:stream");
+const { pipeline } = require("node:stream/promises");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const ffmpegPath = require("ffmpeg-static");
@@ -162,7 +163,7 @@ async function withUploadSlot(task) {
     if (next) next();
   }
 }
-function convertUploadToOpus(input) {
+function convertUploadToOpus(inputStream) {
   if (!ffmpegPath) throw new Error("FFmpeg is unavailable.");
   return new Promise((resolve, reject) => {
     // Keep queued audio in compact Opus form instead of expanding every upload
@@ -170,7 +171,7 @@ function convertUploadToOpus(input) {
     const ffmpeg = spawn(ffmpegPath, [
       "-hide_banner", "-loglevel", "error", "-i", "pipe:0",
       "-t", String(MAX_UPLOAD_SECONDS), "-vn", "-ac", "2", "-ar", "48000",
-      "-c:a", "libopus", "-b:a", "96k", "-vbr", "on", "-application", "audio",
+      "-c:a", "libopus", "-compression_level", "5", "-b:a", "96k", "-vbr", "on", "-application", "audio",
       "-f", "ogg", "pipe:1"
     ], { stdio: ["pipe", "pipe", "pipe"] });
     const output = [];
@@ -191,12 +192,28 @@ function convertUploadToOpus(input) {
     ffmpeg.once("error", reject);
     ffmpeg.once("close", code => {
       if (failed) return;
+      if (inputFailure) return reject(inputFailure);
       if (code === 0 && output.length) resolve(Buffer.concat(output));
       else reject(new Error("Could not decode audio. Supported formats: MP3, WAV, OGG, M4A, AAC, FLAC." +
         (errors.length ? " " + Buffer.concat(errors).toString("utf8").slice(0, 250) : "")));
     });
     ffmpeg.stdin.on("error", () => {});
-    ffmpeg.stdin.end(input);
+    let inputFailure = null;
+    let totalInputBytes = 0;
+    const limiter = new Transform({
+      transform(chunk, encoding, callback) {
+        totalInputBytes += chunk.length;
+        if (totalInputBytes > MAX_UPLOAD_BYTES) {
+          callback(new Error("Upload exceeds the 20 MB limit."));
+          return;
+        }
+        callback(null, chunk);
+      }
+    });
+    pipeline(inputStream, limiter, ffmpeg.stdin).catch(error => {
+      inputFailure = error;
+      if (!failed) ffmpeg.kill("SIGKILL");
+    });
   });
 }
 async function prepareUploadedTrack(attachment, requester) {
@@ -207,9 +224,9 @@ async function prepareUploadedTrack(attachment, requester) {
     if (attachment.size > MAX_UPLOAD_BYTES) throw new Error("Upload limit is 20 MB.");
     const response = await fetch(attachment.url, { signal: AbortSignal.timeout(45000) });
     if (!response.ok) throw new Error("Discord attachment download failed (HTTP " + response.status + ").");
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (!bytes.length || bytes.length > MAX_UPLOAD_BYTES) throw new Error("The file is empty or exceeds 20 MB.");
-    const opus = await convertUploadToOpus(bytes);
+    if (!response.body) throw new Error("Discord did not provide a readable upload stream.");
+    const inputStream = Readable.fromWeb(response.body);
+    const opus = await convertUploadToOpus(inputStream);
     return { title: attachment.name.slice(0, 100), requester: String(requester || "Unknown"), opus };
   });
 }
