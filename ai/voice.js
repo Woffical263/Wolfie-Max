@@ -458,7 +458,11 @@ async function join({ guild, voiceChannel, textChannel, client, onTranscript, ca
     if (error.message.includes("Discord did not confirm")) throw error;
     throw new Error("Wolfie could not establish a stable voice connection. Check Connect permission and try again.");
   }
-  console.log("[Wolfie Voice] Connected to " + voiceChannel.name + " (" + voiceChannel.id + "); receiver ready.");
+  if (enableListening) {
+    console.log("[Wolfie Voice] Connected to " + voiceChannel.name + " (" + voiceChannel.id + "); voice receiver ready.");
+  } else {
+    console.log("[Wolfie Music] Connected to " + voiceChannel.name + " (" + voiceChannel.id + "); music-only mode, voice receiver disabled.");
+  }
   return session;
 }
 
