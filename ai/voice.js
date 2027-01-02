@@ -14,6 +14,7 @@ const { Readable, Transform } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
+const { randomUUID } = require("node:crypto");
 const ffmpegPath = require("ffmpeg-static");
 
 const sessions = new Map();
@@ -145,6 +146,181 @@ function splitSpeech(text) {
 }
 
 
+
+const OPENVIBE_API_BASE = "https://openvibe.tools/api/v1";
+const OPENVIBE_CONVERSION_TIMEOUT_MS = 120000;
+
+function getOpenVibeAuthHeaders(extra = {}) {
+  const token = process.env.OPENVIBE_API_TOKEN;
+  if (!token) throw new Error("OPENVIBE_API_TOKEN is not configured.");
+  return { Authorization: "Bearer " + token, ...extra };
+}
+
+async function readResponseBuffer(response, maxBytes, label) {
+  if (!response.body) throw new Error(label + " returned an empty response.");
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of response.body) {
+    total += chunk.length;
+    if (total > maxBytes) throw new Error(label + " exceeded the " + Math.round(maxBytes / 1024 / 1024) + " MB limit.");
+    chunks.push(Buffer.from(chunk));
+  }
+  if (!total) throw new Error(label + " returned an empty file.");
+  return Buffer.concat(chunks, total);
+}
+
+function getJobState(value, depth = 0) {
+  if (!value || typeof value !== "object" || depth > 5) return null;
+  const state = String(value.state || value.status || "").toLowerCase();
+  if (["succeeded", "success", "completed", "failed", "error", "cancelled", "canceled"].includes(state)) return state;
+  for (const key of ["job", "data", "result", "event"]) {
+    const found = getJobState(value[key], depth + 1);
+    if (found) return found;
+  }
+  return null;
+}
+
+async function waitForOpenVibeJob(jobId, signal) {
+  const token = process.env.OPENVIBE_API_TOKEN;
+  const response = await fetch(OPENVIBE_API_BASE + "/jobs/" + encodeURIComponent(jobId) + "/events", {
+    headers: getOpenVibeAuthHeaders({ Accept: "text/event-stream" }),
+    signal
+  });
+  if (!response.ok) {
+    const detail = (await response.text().catch(() => "")).slice(0, 400);
+    throw new Error("OpenVibe job stream returned HTTP " + response.status + (detail ? ": " + detail : ""));
+  }
+  if (!response.body) throw new Error("OpenVibe returned no job event stream.");
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let pending = "";
+  let eventName = "";
+  let dataLines = [];
+
+  const processEvent = () => {
+    if (!dataLines.length) { eventName = ""; return null; }
+    const raw = dataLines.join("\n");
+    dataLines = [];
+    const name = eventName;
+    eventName = "";
+    let payload;
+    try { payload = JSON.parse(raw); } catch { return null; }
+    let state = getJobState(payload);
+    if (!state && /^(done|complete|completed|succeeded)$/i.test(name)) state = "succeeded";
+    if (!state && /^(failed|error|cancelled|canceled)$/i.test(name)) state = name.toLowerCase();
+    return { state, payload };
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      pending += decoder.decode(value || new Uint8Array(), { stream: !done });
+      const lines = pending.split(/\r?\n/);
+      pending = lines.pop() || "";
+      for (const line of lines) {
+        if (!line) {
+          const event = processEvent();
+          if (event?.state === "succeeded" || event?.state === "success" || event?.state === "completed") return event.payload;
+          if (event && ["failed", "error", "cancelled", "canceled"].includes(event.state)) {
+            throw new Error("OpenVibe conversion job ended with state " + event.state + ".");
+          }
+        } else if (line.startsWith("event:")) {
+          eventName = line.slice(6).trim();
+        } else if (line.startsWith("data:")) {
+          dataLines.push(line.slice(5).trimStart());
+        }
+      }
+      if (done) break;
+    }
+    const finalEvent = processEvent();
+    if (finalEvent?.state === "succeeded" || finalEvent?.state === "success" || finalEvent?.state === "completed") return finalEvent.payload;
+    if (finalEvent && ["failed", "error", "cancelled", "canceled"].includes(finalEvent.state)) {
+      throw new Error("OpenVibe conversion job ended with state " + finalEvent.state + ".");
+    }
+    throw new Error("OpenVibe job event stream closed before reporting completion.");
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+async function convertWithOpenVibe(inputBuffer, filename, signal) {
+  if (!process.env.OPENVIBE_API_TOKEN) return null;
+
+  const form = new FormData();
+  const extension = path.extname(filename).toLowerCase();
+  const mimeByExtension = {
+    ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg",
+    ".oga": "audio/ogg", ".opus": "audio/opus", ".webm": "audio/webm",
+    ".m4a": "audio/mp4", ".aac": "audio/aac", ".flac": "audio/flac"
+  };
+  form.append("file", new Blob([inputBuffer], { type: mimeByExtension[extension] || "application/octet-stream" }), filename);
+  form.append("input", JSON.stringify({ bitrate: 128, channels: 2 }));
+
+  const response = await fetch(OPENVIBE_API_BASE + "/tools/opus/run", {
+    method: "POST",
+    headers: getOpenVibeAuthHeaders({
+      Accept: "application/json",
+      "Idempotency-Key": randomUUID()
+    }),
+    body: form,
+    signal
+  });
+
+  if (!response.ok && response.status !== 202) {
+    const retryAfter = response.headers.get("retry-after");
+    const detail = (await response.text().catch(() => "")).slice(0, 500);
+    const rateInfo = response.status === 429 ? " Retry-After: " + (retryAfter || "not supplied") + "." : "";
+    throw new Error("OpenVibe conversion returned HTTP " + response.status + "." + rateInfo + (detail ? " " + detail : ""));
+  }
+
+  let payload = {};
+  if (response.status !== 204) {
+    const raw = await response.text();
+    try { payload = raw ? JSON.parse(raw) : {}; }
+    catch { throw new Error("OpenVibe returned an unreadable conversion response."); }
+  }
+
+  const jobId = payload.job?.id || payload.job_id || payload.jobId || payload.id;
+  let result = payload.result || null;
+  if (response.status === 202 || payload.state === "running" || payload.state === "queued") {
+    if (!jobId) throw new Error("OpenVibe accepted the conversion but did not return a job ID.");
+    const completed = await waitForOpenVibeJob(jobId, signal);
+    result = completed.result || completed.job?.result || completed.data?.result || result;
+  }
+
+  // File jobs expose their output through the owner's job-files endpoint.
+  if (jobId) {
+    const fileResponse = await fetch(OPENVIBE_API_BASE + "/jobs/" + encodeURIComponent(jobId) + "/files/0", {
+      headers: getOpenVibeAuthHeaders({ Accept: "application/octet-stream" }),
+      signal
+    });
+    if (!fileResponse.ok) {
+      const detail = (await fileResponse.text().catch(() => "")).slice(0, 300);
+      throw new Error("Could not download OpenVibe's converted file (HTTP " + fileResponse.status + ")." + (detail ? " " + detail : ""));
+    }
+    return readResponseBuffer(fileResponse, MAX_UPLOAD_BYTES, "OpenVibe converted audio");
+  }
+
+  // A short conversion may finish inline and expose its file through Link.
+  const linkHeader = response.headers.get("link") || "";
+  const linkMatch = linkHeader.match(/<([^>]+)>;\s*rel="?[^";]*?(?:download|result)[^";]*"?/i) || linkHeader.match(/<([^>]+)>/);
+  const inlineFile = result?.files?.[0];
+  const fileUrl = inlineFile?.url || inlineFile?.href || inlineFile?.uri || (linkMatch && linkMatch[1]);
+  if (fileUrl) {
+    const absoluteUrl = new URL(fileUrl, "https://openvibe.tools").toString();
+    const fileResponse = await fetch(absoluteUrl, {
+      headers: getOpenVibeAuthHeaders({ Accept: "application/octet-stream" }),
+      signal
+    });
+    if (!fileResponse.ok) throw new Error("Could not download OpenVibe's inline converted file (HTTP " + fileResponse.status + ").");
+    return readResponseBuffer(fileResponse, MAX_UPLOAD_BYTES, "OpenVibe converted audio");
+  }
+
+  throw new Error("OpenVibe completed without a downloadable output file.");
+}
+
+
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 const MAX_UPLOAD_SECONDS = 300;
 const ALLOWED_AUDIO_EXTENSIONS = new Set([".mp3", ".wav", ".ogg", ".oga", ".opus", ".webm", ".m4a", ".aac", ".flac"]);
@@ -207,29 +383,35 @@ async function startMusicTrack(session, track) {
   try {
     const response = await fetch(track.url, { signal: controller.signal });
     if (!response.ok) throw new Error("Discord attachment download failed (HTTP " + response.status + ").");
-    if (!response.body) throw new Error("Discord did not provide a readable upload stream.");
     if (session.closed || music.current !== track || controller.signal.aborted) return;
 
-    // Probe the actual container/codec rather than trusting the filename.
-    // Ogg Opus and WebM Opus can be demuxed directly by @discordjs/voice.
-    const downloadStream = Readable.fromWeb(response.body);
-    const limiter = new Transform({
-      transform(chunk, encoding, callback) {
-        track.inputBytes = (track.inputBytes || 0) + chunk.length;
-        if (track.inputBytes > MAX_UPLOAD_BYTES) {
-          return callback(new Error("Upload exceeds the 20 MB limit."));
-        }
-        callback(null, chunk);
-      }
-    });
-    track.downloadStream = downloadStream;
-    track.limitedStream = limiter;
-    track.downloadPipeline = pipeline(downloadStream, limiter);
-    // The probe/read pipeline below handles the resulting stream error; attach
-    // a rejection handler immediately so an early download failure is not unhandled.
-    track.downloadPipeline.catch(() => {});
+    const originalBuffer = await readResponseBuffer(response, MAX_UPLOAD_BYTES, "Discord upload");
+    if (session.closed || music.current !== track || controller.signal.aborted) return;
 
-    const probed = await demuxProbe(track.limitedStream);
+    let playbackBuffer = originalBuffer;
+    if (process.env.OPENVIBE_API_TOKEN) {
+      try {
+        console.log("[Wolfie Music] Sending " + track.title + " to OpenVibe for Opus conversion.");
+        const converted = await convertWithOpenVibe(originalBuffer, track.title, AbortSignal.any([
+          controller.signal,
+          AbortSignal.timeout(OPENVIBE_CONVERSION_TIMEOUT_MS)
+        ]));
+        if (converted?.length) {
+          playbackBuffer = converted;
+          track.convertedBy = "openvibe";
+          console.log("[Wolfie Music] OpenVibe conversion completed for " + track.title + " (" + converted.length + " bytes).");
+        }
+      } catch (conversionError) {
+        if (controller.signal.aborted || session.closed || music.current !== track) return;
+        console.warn("[Wolfie Music] OpenVibe conversion unavailable; using local FFmpeg fallback:", conversionError.message);
+      }
+    }
+
+    if (session.closed || music.current !== track || controller.signal.aborted) return;
+
+    // Probe the actual container/codec from memory. This also keeps the
+    // original upload available if the remote conversion service is unavailable.
+    const probed = await demuxProbe(Readable.from([playbackBuffer]));
     if (session.closed || music.current !== track || controller.signal.aborted) {
       probed.stream.destroy();
       return;
@@ -255,8 +437,6 @@ async function startMusicTrack(session, track) {
     if (canPassthrough) {
       console.log("[Wolfie Music] Opus passthrough for " + track.title + " (" + probed.type + "); FFmpeg encoding skipped.");
       resource = createAudioResource(probed.stream, { inputType: probed.type });
-      // The normal FFmpeg path enforces this limit with -t. Keep the same
-      // maximum duration when playing already-encoded Opus directly.
       track.durationTimer = setTimeout(() => {
         if (music.current === track && !session.closed) {
           console.warn("[Wolfie Music] Maximum track duration reached; advancing queue.");
@@ -264,7 +444,7 @@ async function startMusicTrack(session, track) {
         }
       }, MAX_UPLOAD_SECONDS * 1000);
     } else {
-      console.log("[Wolfie Music] " + track.title + ": " + probed.type + " input; using FFmpeg fallback encoding.");
+      console.log("[Wolfie Music] " + track.title + ": " + probed.type + " input; using local FFmpeg fallback encoding.");
       if (!ffmpegPath) throw new Error("FFmpeg is unavailable.");
 
       const ffmpeg = spawn(ffmpegPath, [
@@ -293,8 +473,6 @@ async function startMusicTrack(session, track) {
 
       resource = createAudioResource(ffmpeg.stdout, { inputType: StreamType.OggOpus });
       pipeline(probed.stream, ffmpeg.stdin).catch(error => {
-        // EPIPE is normally a consequence of FFmpeg closing stdin. Let the
-        // child close handler report the actual FFmpeg stderr/exit reason.
         if (error?.code === "EPIPE") return;
         failTrack(error);
       });
