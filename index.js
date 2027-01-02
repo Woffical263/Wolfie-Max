@@ -452,6 +452,9 @@ async function getApiHealth() {
   add("Cloudflare AI", cloudflareConfigured,
     cloudflareConfigured ? "https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(process.env.CLOUDFLARE_ACCOUNT_ID) + "/ai/models/search?search=gpt" : null,
     cloudflareConfigured ? { Authorization: "Bearer " + process.env.CLOUDFLARE_API_TOKEN } : {});
+  add("Z.AI", Boolean(process.env.ZAI_API_KEY),
+    "https://api.z.ai/api/paas/v4/models",
+    process.env.ZAI_API_KEY ? { Authorization: "Bearer " + process.env.ZAI_API_KEY } : {});
   add("Tavily search", Boolean(process.env.TAVILY_API_KEY),
     "https://api.tavily.com/usage",
     process.env.TAVILY_API_KEY ? { Authorization: "Bearer " + process.env.TAVILY_API_KEY } : {});
