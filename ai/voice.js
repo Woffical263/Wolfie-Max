@@ -411,7 +411,7 @@ async function startMusicTrack(session, track) {
 
     // Probe the actual container/codec from memory. This also keeps the
     // original upload available if the remote conversion service is unavailable.
-    const probed = await demuxProbe(Readable.from([playbackBuffer]));
+    const probed = await demuxProbe(Readable.from([playbackBuffer], { objectMode: false }));
     if (session.closed || music.current !== track || controller.signal.aborted) {
       probed.stream.destroy();
       return;
