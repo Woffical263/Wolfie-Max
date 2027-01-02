@@ -234,6 +234,7 @@ async function startMusicTrack(session, track) {
         }
       }, MAX_UPLOAD_SECONDS * 1000);
     } else {
+      console.log("[Wolfie Music] " + track.title + ": " + probed.type + " input; using FFmpeg fallback encoding.");
       if (!ffmpegPath) throw new Error("FFmpeg is unavailable.");
 
       const ffmpeg = spawn(ffmpegPath, [
