@@ -2370,6 +2370,7 @@ client.on(Events.InteractionCreate, async interaction => {
     try {
       if (action === "play") {
         const attachment = interaction.options.getAttachment("file", true);
+        await interaction.editReply({ content: "Upload received. Preparing **" + attachment.name.slice(0, 100) + "** for playback..." });
         const result = await voiceChat.musicPlay(interaction.guildId, attachment, interaction.user.username);
         return interaction.editReply({ content: "🎵 Added **" + result.title + "** to the queue (position " + result.position + ")." });
       }
