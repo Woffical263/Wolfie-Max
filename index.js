@@ -1709,17 +1709,24 @@ function formatDiscordTables(text) {
   return output.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
-async function sendFormattedReply(target, guildId, text) {
+async function sendFormattedReply(target, guildId, text, replyToMessage = null) {
   text = resolveEmojiShortcodes(formatDiscordTables(text), guildId ? client.guilds.cache.get(guildId) : null);
   const mode = guildId ? getSettings(guildId).outputMode : "auto";
   const settings = guildId ? getSettings(guildId) : null;
   const suppressLinkEmbeds = settings && (settings.linkPreviewMode === "hide" || (settings.linkPreviewMode !== "show" && settings.responseLength === "short"));
   const chunks = splitMessage(text, mode === "embeds" ? 4000 : 1900);
-  for (const chunk of chunks) {
-    if (mode === "embeds") {
-      await target.send({ embeds: [new EmbedBuilder().setColor(0x3498db).setDescription(chunk)] });
+  for (let i = 0; i < chunks.length; i++) {
+    const chunk = chunks[i];
+    const payload = mode === "embeds"
+      ? { embeds: [new EmbedBuilder().setColor(0x3498db).setDescription(chunk)], allowedMentions: { parse: [] } }
+      : { content: chunk, ...(suppressLinkEmbeds ? { flags: MessageFlags.SuppressEmbeds } : {}), allowedMentions: { parse: [] } };
+
+    // When responding to a companion bot, make the first response a real Discord reply.
+    // Any overflow chunks remain ordinary channel messages.
+    if (i === 0 && replyToMessage?.reply) {
+      await replyToMessage.reply(payload);
     } else {
-      await target.send(suppressLinkEmbeds ? { content: chunk, flags: MessageFlags.SuppressEmbeds } : chunk);
+      await target.send(payload);
     }
   }
 }
@@ -2967,7 +2974,7 @@ client.on(Events.MessageCreate, async message => {
       await message.channel.sendTyping();
       const result = await getAIReply(message.guild.id, message.author.id, botPrompt, message.channel);
       if (result?.text?.trim()) {
-        await sendFormattedReply(message.channel, message.guild.id, result.text);
+        await sendFormattedReply(message.channel, message.guild.id, result.text, message);
       }
     } catch (error) {
       console.error("[Wolfie Max] Bot-to-bot reply failed:", error.providerErrors || error.message);
