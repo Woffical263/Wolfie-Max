@@ -555,6 +555,12 @@ const commands = [
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
     .addIntegerOption(option => option.setName("amount").setDescription("Number of messages to delete (1-100)").setRequired(true).setMinValue(1).setMaxValue(100)),
   new SlashCommandBuilder()
+    .setName("warn")
+    .setDescription("Send a formal moderation warning to a member by DM")
+    .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
+    .addUserOption(option => option.setName("member").setDescription("Member to warn").setRequired(true))
+    .addStringOption(option => option.setName("reason").setDescription("Reason for the warning").setRequired(true).setMaxLength(800)),
+  new SlashCommandBuilder()
     .setName("modlog")
     .setDescription("Configure Wolfie Max's moderation action log")
     
@@ -2450,6 +2456,45 @@ client.on(Events.InteractionCreate, async interaction => {
       content: "🏓 **Pong!**\n**Response latency:** " + latency + " ms\n**Discord gateway:** " + Math.round(client.ws.ping) + " ms",
       flags: ephemeral ? MessageFlags.Ephemeral : undefined
     });
+  }
+
+  if (interaction.commandName === "warn") {
+    if (!interaction.guild) return interaction.reply({ content: "Warnings can only be issued inside a server.", flags: MessageFlags.Ephemeral });
+    if (!interaction.memberPermissions?.has(PermissionFlagsBits.ModerateMembers) && !isTrustedOwner(interaction.user.id) && !hasManagerBypass(interaction.guildId, interaction.user.id)) {
+      return interaction.reply({ content: "You need the **Moderate Members** permission to issue warnings.", flags: MessageFlags.Ephemeral });
+    }
+
+    const target = interaction.options.getUser("member", true);
+    const reason = interaction.options.getString("reason", true).trim();
+    if (!reason) return interaction.reply({ content: "Please provide a reason for the warning.", flags: MessageFlags.Ephemeral });
+    if (target.bot) return interaction.reply({ content: "I can't issue a member warning to a bot account.", flags: MessageFlags.Ephemeral });
+    if (target.id === interaction.user.id || target.id === interaction.guild.ownerId || isTrustedOwner(target.id)) {
+      return interaction.reply({ content: "You can't warn yourself, the server owner, or a trusted bot owner.", flags: MessageFlags.Ephemeral });
+    }
+
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    try {
+      const embed = new EmbedBuilder()
+        .setColor(0xe67e22)
+        .setTitle("⚠️ Official warning")
+        .setDescription("You have received a moderation warning in **" + interaction.guild.name + "**.")
+        .addFields(
+          { name: "Reason", value: reason.slice(0, 1000) },
+          { name: "Issued by", value: interaction.user.tag, inline: true }
+        )
+        .setFooter({ text: "Please follow the server rules. Contact the server moderation team if you have questions." })
+        .setTimestamp();
+      await target.send({ embeds: [embed], allowedMentions: { parse: [] } });
+      await logModerationAction(interaction.guild,
+        "**Warning sent by DM**\\nMember: <@" + target.id + ">\\nReason: " + reason + "\\nIssued by: <@" + interaction.user.id + ">");
+      return interaction.editReply({ content: "⚠️ Warning successfully sent to **" + target.tag + "** by DM." });
+    } catch (error) {
+      console.warn("[Wolfie Max] Warning DM failed:", { code: error.code, message: error.message });
+      if (error.code === 50007) {
+        return interaction.editReply({ content: "I couldn't DM that member because their privacy settings prevent messages from this server. No warning was delivered." });
+      }
+      return interaction.editReply({ content: "I couldn't deliver the warning DM. No warning was recorded as successfully sent." });
+    }
   }
 
   if (interaction.commandName === "rank") {
