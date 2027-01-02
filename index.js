@@ -983,6 +983,53 @@ async function shouldAutopilotReply(message) {
 async function processUserRequest(target, guild, userId, prompt, member, currentChannel, options = {}) {
   const key = guild ? guild.id + ":" + userId : null;
   if (String(prompt || "").trim().length === 1 && !(key && pendingActions.has(key))) return { text: "", ignored: true };
+  // Natural-language DM warnings: require an explicit member mention and reason.
+  const warningMatch = String(prompt || "").match(/^\\s*warn\\s+(?:<@!?(\\d{17,20})>|(.+?))\\s+for\\s+(.+)\\s*$/i);
+  if (warningMatch && guild && !options.skipPending) {
+    if (!member?.permissions?.has(PermissionFlagsBits.ModerateMembers) && !isTrustedOwner(userId) && !hasManagerBypass(guild.id, userId)) {
+      return { text: "You need **Moderate Members** permission to issue warnings." };
+    }
+    let targetId = warningMatch[1] || null;
+    if (!targetId) {
+      const targetName = warningMatch[2].trim().replace(/^["']|["']$/g, "").toLowerCase();
+      const matches = guild.members.cache.filter(m =>
+        m.user.username.toLowerCase() === targetName ||
+        m.displayName.toLowerCase() === targetName ||
+        m.user.tag.toLowerCase() === targetName
+      );
+      if (matches.size === 1) targetId = matches.first().id;
+      else if (matches.size > 1) return { text: "I found multiple members with that name. Please mention the exact member." };
+    }
+    if (!targetId) return { text: "Please mention the member you want to warn, for example: **Warn @Member for spamming.**" };
+    const targetUser = await client.users.fetch(targetId).catch(() => null);
+    const targetMember = await guild.members.fetch(targetId).catch(() => null);
+    if (!targetUser || !targetMember) return { text: "I couldn't find that member in this server." };
+    if (targetUser.bot || targetId === userId || targetId === guild.ownerId || isTrustedOwner(targetId)) {
+      return { text: "I can't warn bots, yourself, the server owner, or a trusted bot owner." };
+    }
+    const reason = warningMatch[3].trim().replace(/[.!?]+$/, "").slice(0, 800);
+    if (!reason) return { text: "Please include a reason for the warning." };
+    const embed = new EmbedBuilder()
+      .setColor(0xe67e22)
+      .setTitle("⚠️ Official warning")
+      .setDescription("You have received a moderation warning in **" + guild.name + "**.")
+      .addFields(
+        { name: "Reason", value: reason.slice(0, 1000) },
+        { name: "Issued by", value: member?.user?.tag || userId, inline: true }
+      )
+      .setFooter({ text: "Please follow the server rules. Contact the server moderation team if you have questions." })
+      .setTimestamp();
+    try {
+      await targetUser.send({ embeds: [embed], allowedMentions: { parse: [] } });
+      await logModerationAction(guild, "**Warning sent by DM**\\nMember: <@" + targetId + ">\\nReason: " + reason + "\\nIssued by: <@" + userId + ">");
+      return { text: "⚠️ Warning successfully sent to **" + targetUser.tag + "** by DM." };
+    } catch (error) {
+      if (error.code === 50007) return { text: "I couldn't DM that member because their privacy settings prevent messages from this server. No warning was delivered." };
+      console.warn("[Wolfie Max] Natural-language warning DM failed:", { code: error.code, message: error.message });
+      return { text: "I couldn't deliver the warning DM. No warning was recorded as successfully sent." };
+    }
+  }
+
   if (key && pendingActions.has(key) && !options.skipPending) {
     const pending = pendingActions.get(key);
     if (Date.now() > pending.expiresAt) pendingActions.delete(key);
