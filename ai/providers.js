@@ -19,6 +19,12 @@ function getProviderConfig() {
         : null,
       apiKey: process.env.CLOUDFLARE_API_TOKEN,
       model: process.env.CLOUDFLARE_MODEL || "@cf/openai/gpt-oss-120b"
+    },
+    {
+      name: "zai",
+      url: "https://api.z.ai/api/paas/v4/chat/completions",
+      apiKey: process.env.ZAI_API_KEY,
+      model: process.env.ZAI_MODEL || "glm-4.7-flash"
     }
   ];
 }
