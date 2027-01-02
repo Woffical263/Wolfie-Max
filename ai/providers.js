@@ -10,7 +10,7 @@ function getProviderConfig() {
       name: "openrouter",
       url: "https://openrouter.ai/api/v1/chat/completions",
       apiKey: process.env.OPENROUTER_API_KEY,
-      model: process.env.OPENROUTER_MODEL || "openai/gpt-oss-120b"
+      model: "openrouter/free"
     },
     {
       name: "cloudflare",
