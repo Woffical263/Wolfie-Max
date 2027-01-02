@@ -25,6 +25,12 @@ function getProviderConfig() {
       url: "https://api.z.ai/api/paas/v4/chat/completions",
       apiKey: process.env.ZAI_API_KEY,
       model: "glm-4.7-flash"
+    },
+    {
+      name: "dlnew",
+      url: "https://api.dl.new/v1/chat/completions",
+      apiKey: process.env.DLNEW_API_KEY,
+      model: process.env.DLNEW_MODEL || "deepseek/deepseek-v4.1-flash-1214"
     }
   ];
 }
