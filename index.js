@@ -86,6 +86,9 @@ const privacyPath = path.join(dataDir, "privacy-settings.json");
 const memoryPath = path.join(dataDir, "server-memory.json");
 const xpPath = path.join(dataDir, "xp-data.json");
 const managerBypassPath = path.join(dataDir, "manager-bypasses.json");
+const catchupPath = path.join(dataDir, "catchup-data.json");
+const catchupData = new Map();
+const { summarizeMessages } = require("./ai/summarizer");
 const guildSettings = new Map();
 const optedOutUsers = new Set();
 const serverMemory = new Map();
@@ -239,6 +242,18 @@ function saveSettings() {
   fs.mkdirSync(dataDir, { recursive: true });
   fs.writeFileSync(settingsPath, JSON.stringify(Object.fromEntries(guildSettings), null, 2));
 }
+function loadCatchupData() {
+  try {
+    if (!fs.existsSync(catchupPath)) return;
+    const parsed = JSON.parse(fs.readFileSync(catchupPath, "utf8"));
+    for (const [key, value] of Object.entries(parsed)) if (Number.isFinite(value) && value > 0) catchupData.set(key, value);
+  } catch (error) { console.error("[Wolfie Max] Could not load catch-up data:", error.message); }
+}
+function saveCatchupData() {
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.writeFileSync(catchupPath, JSON.stringify(Object.fromEntries(catchupData), null, 2));
+}
+
 function loadPrivacy() {
   try {
     if (!fs.existsSync(privacyPath)) return;
@@ -485,6 +500,18 @@ const commands = [
     .addStringOption(option => option.setName("message").setDescription("What would you like to ask?").setRequired(true).setMaxLength(1800))
     .addBooleanOption(option => option.setName("ephemeral").setDescription("Only show the response to you (default: no)")),
   new SlashCommandBuilder()
+    .setName("summarize")
+    .setDescription("Summarize recent messages in this channel")
+    .addStringOption(option => option.setName("length").setDescription("How detailed the summary should be").setRequired(false).addChoices({ name: "Short", value: "short" }, { name: "Balanced", value: "balanced" }, { name: "Detailed", value: "detailed" }))
+    .addIntegerOption(option => option.setName("messages").setDescription("How many recent messages to review (10-80)").setMinValue(10).setMaxValue(80))
+    .addBooleanOption(option => option.setName("ephemeral").setDescription("Only show the summary to you (default: yes)")),
+  new SlashCommandBuilder()
+    .setName("catchup")
+    .setDescription("Catch up on messages since your previous catch-up in this channel")
+    .addStringOption(option => option.setName("length").setDescription("How detailed the catch-up should be").setRequired(false).addChoices({ name: "Short", value: "short" }, { name: "Balanced", value: "balanced" }, { name: "Detailed", value: "detailed" }))
+    .addIntegerOption(option => option.setName("messages").setDescription("Maximum messages to review (10-80)").setMinValue(10).setMaxValue(80))
+    .addBooleanOption(option => option.setName("ephemeral").setDescription("Only show the catch-up to you (default: yes)")),
+  new SlashCommandBuilder()
     .setName("ping")
     .setDescription("Check Wolfie's response time and Discord gateway latency")
     .addBooleanOption(option => option.setName("ephemeral").setDescription("Only show the result to you (default: no)")),
@@ -660,6 +687,7 @@ loadSettings();
 loadXPData();
 loadManagerBypasses();
 loadPrivacy();
+loadCatchupData();
 loadServerMemory();
 
 
@@ -2057,6 +2085,88 @@ client.on(Events.InteractionCreate, async interaction => {
     return interaction.reply({content:"That settings action is unavailable.",flags:MessageFlags.Ephemeral});
   }
   if (!interaction.isChatInputCommand()) return;
+
+  if (interaction.commandName === "summarize" || interaction.commandName === "catchup") {
+    const isCatchup = interaction.commandName === "catchup";
+    const ephemeral = interaction.options.getBoolean("ephemeral") ?? true;
+    const length = interaction.options.getString("length") || "balanced";
+    const limit = interaction.options.getInteger("messages") || 40;
+    const channel = interaction.channel;
+    if (!interaction.guild || !channel?.isTextBased?.() || !channel.messages?.fetch) {
+      return interaction.reply({ content: "Conversation summaries are available in server text channels only.", flags: MessageFlags.Ephemeral });
+    }
+    if (getSettings(interaction.guildId).serverContextEnabled === false) {
+      return interaction.reply({ content: "Shared AI context is disabled for this server. A server manager must enable it before channel summaries can run.", flags: MessageFlags.Ephemeral });
+    }
+    const requiredPermissions = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory];
+    if (!channel.permissionsFor(interaction.member)?.has(requiredPermissions)) {
+      return interaction.reply({ content: "You need permission to view this channel and read its message history to request a summary.", flags: MessageFlags.Ephemeral });
+    }
+    if (!channel.permissionsFor(interaction.guild.members.me)?.has(requiredPermissions)) {
+      return interaction.reply({ content: "I need **View Channel** and **Read Message History** permissions here to summarize messages.", flags: MessageFlags.Ephemeral });
+    }
+
+    await interaction.deferReply({ flags: ephemeral ? MessageFlags.Ephemeral : undefined });
+    try {
+      const catchupKey = interaction.guildId + ":" + interaction.user.id + ":" + channel.id;
+      const previousCatchupAt = isCatchup ? catchupData.get(catchupKey) || 0 : 0;
+      const fetched = await channel.messages.fetch({ limit: Math.min(100, Math.max(limit, 10)) });
+      const eligible = [...fetched.values()]
+        .filter(message => message.createdTimestamp > previousCatchupAt &&
+          message.author.id !== client.user?.id &&
+          !optedOutUsers.has(interaction.guildId + ":" + message.author.id) &&
+          (message.content?.trim() || message.attachments?.size))
+        .sort((a, b) => a.createdTimestamp - b.createdTimestamp)
+        .slice(-limit)
+        .map(message => ({
+          author: message.member?.displayName || message.author.username,
+          content: message.content || "",
+          createdAt: message.createdTimestamp,
+          url: message.url,
+          attachments: message.attachments?.size || 0
+        }));
+
+      if (!eligible.length) {
+        if (isCatchup && !previousCatchupAt) {
+          catchupData.set(catchupKey, Date.now());
+          saveCatchupData();
+          return interaction.editReply("You're all caught up! I'll use this moment as your starting point for the next /catchup in this channel.");
+        }
+        return interaction.editReply(isCatchup
+          ? "You're all caught up — there are no new eligible messages since your last /catchup."
+          : "There aren't any eligible recent messages in this channel to summarize.");
+      }
+
+      const { runGuardedAIRequest } = require("./ai/request-guard");
+      const guarded = await runGuardedAIRequest({
+        guildId: interaction.guildId,
+        userId: interaction.user.id,
+        prompt: "/" + interaction.commandName + " " + channel.id,
+        task: () => summarizeMessages(eligible, length, isCatchup ? "catchup" : "summary")
+      });
+      if (guarded.blocked) {
+        const seconds = Math.max(1, Math.ceil((guarded.retryAfterMs || 1000) / 1000));
+        return interaction.editReply(guarded.reason === "server_limit"
+          ? "This server has reached its AI request limit. Please try again in about " + seconds + " second(s)."
+          : "Please wait " + seconds + " second(s) before sending another AI request.");
+      }
+      if (isCatchup) {
+        catchupData.set(catchupKey, Date.now());
+        saveCatchupData();
+      }
+      const body = resolveEmojiShortcodes(String(guarded.value?.text || "").trim(), interaction.guild);
+      const embed = new EmbedBuilder()
+        .setColor(0x3498db)
+        .setTitle(isCatchup ? "🐺 Channel catch-up" : "🐺 Channel summary")
+        .setDescription(body.slice(0, 4000) || "I couldn't create a summary from those messages.")
+        .setFooter({ text: channel.name + " • " + eligible.length + " message(s) reviewed" })
+        .setTimestamp();
+      return interaction.editReply({ embeds: [embed] });
+    } catch (error) {
+      console.error("[Wolfie Max] Conversation summary failed:", error.providerErrors || error.message);
+      return interaction.editReply("I couldn't create that summary right now. Your catch-up checkpoint was not advanced, so you can safely try again.");
+    }
+  }
 
   if (interaction.commandName === "voice") {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
