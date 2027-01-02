@@ -1507,6 +1507,15 @@ async function processUserRequest(target, guild, userId, prompt, member, current
 const conversations = new Map();
 const MAX_HISTORY_MESSAGES = 16;
 const autopilotCooldowns = new Map();
+const botConversationBursts = new Map();
+const allowedBotIds = new Set(
+  String(process.env.WOLFIE_ALLOWED_BOT_IDS || "")
+    .split(",")
+    .map(id => id.trim())
+    .filter(id => /^\d{17,20}$/.test(id))
+);
+const BOT_CONVERSATION_WINDOW_MS = 60_000;
+const BOT_CONVERSATION_MAX_REPLIES = 5;
 const reactionCooldowns = new Map();
 const klipyCooldowns = new Map();
 const recentMessagePatterns = new Map();
@@ -2903,7 +2912,61 @@ client.on(Events.GuildMemberAdd, async member => {
 });
 
 client.on(Events.MessageCreate, async message => {
-  if (!message.guild || message.author.bot || !message.content.trim()) return;
+  if (!message.guild || !message.content.trim()) return;
+
+  // Only explicitly allowlisted bots may start a conversation with Wolfie.
+  // Bot messages are conversation-only and can never run server-management actions.
+  if (message.author.bot) {
+    if (message.author.id === client.user?.id || !allowedBotIds.has(message.author.id)) return;
+
+    const mentioned = message.mentions.has(client.user);
+    let repliedToWolfie = false;
+    let repliedMessage = null;
+    if (message.reference?.messageId) {
+      try {
+        repliedMessage = await message.channel.messages.fetch(message.reference.messageId);
+        repliedToWolfie = repliedMessage.author.id === client.user.id;
+      } catch (error) {
+        console.warn("[Wolfie Max] Could not fetch bot reply target:", error.message);
+      }
+    }
+    if (!mentioned && !repliedToWolfie) return;
+
+    const now = Date.now();
+    const burstKey = message.guild.id + ":" + message.channel.id;
+    const recentReplies = (botConversationBursts.get(burstKey) || [])
+      .filter(timestamp => now - timestamp < BOT_CONVERSATION_WINDOW_MS);
+    if (recentReplies.length >= BOT_CONVERSATION_MAX_REPLIES) {
+      botConversationBursts.set(burstKey, recentReplies);
+      return;
+    }
+    recentReplies.push(now);
+    botConversationBursts.set(burstKey, recentReplies);
+
+    let botPrompt = message.content
+      .replace(new RegExp("<@!?" + client.user.id + ">", "g"), "")
+      .trim();
+    if (repliedToWolfie && repliedMessage?.content) {
+      botPrompt = "An approved companion bot is replying to your previous message. Your previous message was:\\n" +
+        repliedMessage.content.slice(0, 1200) + "\\n\\nTheir reply: " + (botPrompt || message.content);
+    }
+    if (!botPrompt.trim()) botPrompt = "An approved companion bot mentioned you. Respond briefly and naturally.";
+
+    try {
+      await message.channel.sendTyping();
+      const result = await getAIReply(message.guild.id, message.author.id, botPrompt, message.channel);
+      if (result?.text?.trim()) {
+        await sendFormattedReply(message.channel, message.guild.id, result.text);
+      }
+    } catch (error) {
+      console.error("[Wolfie Max] Bot-to-bot reply failed:", error.providerErrors || error.message);
+    }
+    return;
+  }
+
+  // Human activity resets the short bot-conversation loop counter.
+  botConversationBursts.delete(message.guild.id + ":" + message.channel.id);
+
   const settings = getSettings(message.guild.id);
   awardMessageXP(message, settings);
   await detectRepeatedMessageSpam(message).catch(error => console.warn("[Wolfie Max] Spam alert check failed:", error.message));
