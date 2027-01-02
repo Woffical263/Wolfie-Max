@@ -468,15 +468,13 @@ async function getApiHealth() {
   add("Wikipedia fallback", true,
     "https://en.wikipedia.org/w/api.php?action=query&meta=siteinfo&format=json",
     { Accept: "application/json", "User-Agent": "WolfieMaxDiscordBot/1.0 (API health check)" });
-  const openVibeConfigured = Boolean(process.env.OPENVIBE_API_TOKEN);
+  const openVibeConfigured = Boolean(process.env.OPENVIBE_APP_ID && process.env.OPENVIBE_APP_SECRET);
   checks.push(Promise.resolve({
     name: "OpenVibe Opus Converter",
     status: openVibeConfigured ? "unverified" : "not_configured",
-    detail: (openVibeConfigured
-      ? "API token configured; "
-      : "OPENVIBE_API_TOKEN not configured; ") +
-      "published service-token tools-job allowance: 1,200/minute, 600 burst, 200,000/day. " +
-      "Actual RateLimit-* headers are not available until the first authenticated conversion."
+    detail: openVibeConfigured
+      ? "App ID and App Secret configured; OAuth token exchange and conversion will be verified on the next music upload."
+      : "OPENVIBE_APP_ID or OPENVIBE_APP_SECRET is missing."
   }));
   checks.push(probeKlipyStatus().then(result => ({
     name: "KLIPY service status",
