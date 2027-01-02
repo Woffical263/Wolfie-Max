@@ -472,7 +472,7 @@ async function startMusicTrack(session, track) {
     playbackStream.once("error", failTrack);
 
     const originalExtension = path.extname(track.title).toLowerCase();
-    const canPassthrough = track.convertedBy === "openvibe" || [".opus", ".ogg", ".oga"].includes(originalExtension);
+    const canPassthrough = track.convertedBy === "openvibe" || [".opus"].includes(originalExtension);
     let resource;
 
     if (canPassthrough) {
