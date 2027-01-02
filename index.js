@@ -2151,7 +2151,8 @@ client.on(Events.InteractionCreate, async interaction => {
           : "Please wait " + seconds + " second(s) before sending another AI request.");
       }
       if (isCatchup) {
-        catchupData.set(catchupKey, Date.now());
+        const reviewedThrough = [...fetched.values()].reduce((latest, message) => Math.max(latest, message.createdTimestamp || 0), previousCatchupAt);
+        catchupData.set(catchupKey, reviewedThrough);
         saveCatchupData();
       }
       const body = resolveEmojiShortcodes(String(guarded.value?.text || "").trim(), interaction.guild);
