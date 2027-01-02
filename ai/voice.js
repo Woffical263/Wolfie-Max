@@ -193,7 +193,11 @@ async function startMusicTrack(session, track) {
       }
     });
     track.downloadStream = downloadStream;
-    track.limitedStream = downloadStream.pipe(limiter);
+    track.limitedStream = limiter;
+    track.downloadPipeline = pipeline(downloadStream, limiter);
+    // The probe/read pipeline below handles the resulting stream error; attach
+    // a rejection handler immediately so an early download failure is not unhandled.
+    track.downloadPipeline.catch(() => {});
 
     const probed = await demuxProbe(track.limitedStream);
     if (session.closed || music.current !== track || controller.signal.aborted) {
@@ -201,6 +205,19 @@ async function startMusicTrack(session, track) {
       return;
     }
     track.inputStream = probed.stream;
+
+    const failTrack = error => {
+      if (controller.signal.aborted || session.closed || music.current !== track) return;
+      console.warn("[Wolfie Music] Track stream failed:", error?.message || String(error));
+      if (music.idleHandler) session.player.removeListener(AudioPlayerStatus.Idle, music.idleHandler);
+      music.idleHandler = null;
+      music.current = null;
+      music.resource = null;
+      session.player.stop(true);
+      stopMusicProcess(track);
+      playNextMusic(session);
+    };
+    probed.stream.once("error", failTrack);
 
     const canPassthrough = probed.type === StreamType.OggOpus || probed.type === StreamType.WebmOpus;
     let resource;
@@ -237,24 +254,12 @@ async function startMusicTrack(session, track) {
       });
       ffmpeg.once("close", code => {
         if (code !== 0 && !controller.signal.aborted && music.current === track) {
-          console.warn("[Wolfie Music] Track conversion exited with code " + code + (stderr ? ": " + stderr : ""));
-          if (music.idleHandler) session.player.removeListener(AudioPlayerStatus.Idle, music.idleHandler);
-          music.idleHandler = null;
-          music.current = null;
-          music.resource = null;
-          session.player.stop(true);
-          stopMusicProcess(track);
-          playNextMusic(session);
+          failTrack(new Error("FFmpeg exited with code " + code + (stderr ? ": " + stderr : "")));
         }
       });
 
       resource = createAudioResource(ffmpeg.stdout, { inputType: StreamType.OggOpus });
-      pipeline(probed.stream, ffmpeg.stdin).catch(error => {
-        if (!controller.signal.aborted && music.current === track) {
-          console.warn("[Wolfie Music] Upload stream failed:", error.message);
-          stopMusicProcess(track);
-        }
-      });
+      pipeline(probed.stream, ffmpeg.stdin).catch(error => failTrack(error));
     }
 
     music.resource = resource;
