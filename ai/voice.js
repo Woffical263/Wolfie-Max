@@ -10,6 +10,7 @@ const {
 } = require("@discordjs/voice");
 const prism = require("prism-media");
 const { Readable } = require("node:stream");
+const path = require("node:path");
 const { spawn } = require("node:child_process");
 const ffmpegPath = require("ffmpeg-static");
 
@@ -145,6 +146,22 @@ function splitSpeech(text) {
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 const MAX_UPLOAD_SECONDS = 300;
 const ALLOWED_AUDIO_EXTENSIONS = new Set([".mp3", ".wav", ".ogg", ".oga", ".m4a", ".aac", ".flac"]);
+const MAX_PARALLEL_UPLOADS = 2;
+let activeUploadPreparations = 0;
+const uploadPreparationWaiters = [];
+async function withUploadSlot(task) {
+  if (activeUploadPreparations >= MAX_PARALLEL_UPLOADS) {
+    await new Promise(resolve => uploadPreparationWaiters.push(resolve));
+  }
+  activeUploadPreparations++;
+  try {
+    return await task();
+  } finally {
+    activeUploadPreparations--;
+    const next = uploadPreparationWaiters.shift();
+    if (next) next();
+  }
+}
 function convertUploadToOpus(input) {
   if (!ffmpegPath) throw new Error("FFmpeg is unavailable.");
   return new Promise((resolve, reject) => {
@@ -183,16 +200,18 @@ function convertUploadToOpus(input) {
   });
 }
 async function prepareUploadedTrack(attachment, requester) {
-  if (!attachment?.url || !attachment.name) throw new Error("Attach an audio file to the command.");
-  const extension = path.extname(attachment.name).toLowerCase();
-  if (!ALLOWED_AUDIO_EXTENSIONS.has(extension)) throw new Error("Supported formats: MP3, WAV, OGG, M4A, AAC, and FLAC.");
-  if (attachment.size > MAX_UPLOAD_BYTES) throw new Error("Upload limit is 20 MB.");
-  const response = await fetch(attachment.url, { signal: AbortSignal.timeout(45000) });
-  if (!response.ok) throw new Error("Discord attachment download failed (HTTP " + response.status + ").");
-  const bytes = Buffer.from(await response.arrayBuffer());
-  if (!bytes.length || bytes.length > MAX_UPLOAD_BYTES) throw new Error("The file is empty or exceeds 20 MB.");
-  const opus = await convertUploadToOpus(bytes);
-  return { title: attachment.name.slice(0, 100), requester: String(requester || "Unknown"), opus };
+  return withUploadSlot(async () => {
+    if (!attachment?.url || !attachment.name) throw new Error("Attach an audio file to the command.");
+    const extension = path.extname(attachment.name).toLowerCase();
+    if (!ALLOWED_AUDIO_EXTENSIONS.has(extension)) throw new Error("Supported formats: MP3, WAV, OGG, M4A, AAC, and FLAC.");
+    if (attachment.size > MAX_UPLOAD_BYTES) throw new Error("Upload limit is 20 MB.");
+    const response = await fetch(attachment.url, { signal: AbortSignal.timeout(45000) });
+    if (!response.ok) throw new Error("Discord attachment download failed (HTTP " + response.status + ").");
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (!bytes.length || bytes.length > MAX_UPLOAD_BYTES) throw new Error("The file is empty or exceeds 20 MB.");
+    const opus = await convertUploadToOpus(bytes);
+    return { title: attachment.name.slice(0, 100), requester: String(requester || "Unknown"), opus };
+  });
 }
 function playNextMusic(session) {
   const music = session.music;
