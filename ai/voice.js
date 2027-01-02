@@ -149,6 +149,36 @@ const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 const MAX_UPLOAD_SECONDS = 300;
 const ALLOWED_AUDIO_EXTENSIONS = new Set([".mp3", ".wav", ".ogg", ".oga", ".opus", ".webm", ".m4a", ".aac", ".flac"]);
 
+ // Prevent the same uploaded track being queued repeatedly in one server.
+ // Filename + byte size is a lightweight fingerprint; entries expire so a
+ // later intentional re-queue remains possible.
+const musicDuplicateCache = new Map();
+const MUSIC_DUPLICATE_TTL_MS = 30 * 60 * 1000;
+const MUSIC_DUPLICATE_CACHE_MAX = 200;
+
+function getMusicDuplicateKey(guildId, attachment) {
+  const normalizedName = String(attachment.name || "")
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/\\s+/g, " ")
+    .trim();
+  return String(guildId) + ":" + normalizedName + ":" + String(attachment.size);
+}
+
+function reserveMusicDuplicateKey(key) {
+  const now = Date.now();
+  for (const [cachedKey, addedAt] of musicDuplicateCache) {
+    if (now - addedAt >= MUSIC_DUPLICATE_TTL_MS) musicDuplicateCache.delete(cachedKey);
+  }
+  if (musicDuplicateCache.has(key)) return false;
+  if (musicDuplicateCache.size >= MUSIC_DUPLICATE_CACHE_MAX) {
+    const oldestKey = musicDuplicateCache.keys().next().value;
+    if (oldestKey) musicDuplicateCache.delete(oldestKey);
+  }
+  musicDuplicateCache.set(key, now);
+  return true;
+}
+
 function validateMusicAttachment(attachment) {
   if (!attachment?.url || !attachment.name) throw new Error("Attach an audio file to the command.");
   const extension = path.extname(attachment.name).toLowerCase();
@@ -307,10 +337,18 @@ async function musicPlay(guildId, attachment, requester) {
   const session = sessions.get(guildId);
   if (!session || session.closed) throw new Error("Wolfie must join voice first. Use /voice join.");
   validateMusicAttachment(attachment);
+  const duplicateKey = getMusicDuplicateKey(guildId, attachment);
+  if (musicDuplicateCache.has(duplicateKey) && Date.now() - musicDuplicateCache.get(duplicateKey) < MUSIC_DUPLICATE_TTL_MS) {
+    throw new Error("That upload looks like it is already playing or queued. Duplicate tracks are blocked for 30 minutes.");
+  }
   if (!session.music) session.music = { queue: [], current: null, resource: null, idleHandler: null, pausedForSpeech: false, paused: false };
   const music = session.music;
   if (music.queue.length + (music.current ? 1 : 0) >= 20) throw new Error("Queue limit reached (20 tracks).");
+  if (!reserveMusicDuplicateKey(duplicateKey)) {
+    throw new Error("That upload looks like it is already playing or queued. Duplicate tracks are blocked for 30 minutes.");
+  }
   const track = {
+    duplicateKey,
     title: attachment.name.slice(0, 100),
     requester: String(requester || "Unknown"),
     url: attachment.url,
