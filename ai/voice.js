@@ -251,16 +251,23 @@ async function startMusicTrack(session, track) {
         if (stderr.length < 1500) stderr += chunk.toString("utf8").slice(0, 1500 - stderr.length);
       });
       ffmpeg.once("error", error => {
-        console.warn("[Wolfie Music] FFmpeg failed:", error.message);
+        console.warn("[Wolfie Music] FFmpeg process error:", error.message);
       });
-      ffmpeg.once("close", code => {
+      ffmpeg.once("close", (code, signal) => {
         if (code !== 0 && !controller.signal.aborted && music.current === track) {
-          failTrack(new Error("FFmpeg exited with code " + code + (stderr ? ": " + stderr : "")));
+          const detail = stderr.trim();
+          console.warn("[Wolfie Music] FFmpeg exited unexpectedly (code " + code + (signal ? ", signal " + signal : "") + ")." + (detail ? " Details: " + detail : " No FFmpeg diagnostic was returned."));
+          failTrack(new Error("FFmpeg exited with code " + code + (detail ? ": " + detail : "")));
         }
       });
 
       resource = createAudioResource(ffmpeg.stdout, { inputType: StreamType.OggOpus });
-      pipeline(probed.stream, ffmpeg.stdin).catch(error => failTrack(error));
+      pipeline(probed.stream, ffmpeg.stdin).catch(error => {
+        // EPIPE is normally a consequence of FFmpeg closing stdin. Let the
+        // child close handler report the actual FFmpeg stderr/exit reason.
+        if (error?.code === "EPIPE") return;
+        failTrack(error);
+      });
     }
 
     music.resource = resource;
