@@ -24,7 +24,7 @@ function getProviderConfig() {
       name: "zai",
       url: "https://api.z.ai/api/paas/v4/chat/completions",
       apiKey: process.env.ZAI_API_KEY,
-      model: process.env.ZAI_MODEL || "glm-4.7-flash"
+      model: "glm-4.7-flash"
     }
   ];
 }
