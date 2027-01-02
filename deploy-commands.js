@@ -15,6 +15,18 @@ const commands = [
     .addStringOption(option => option.setName("message").setDescription("What would you like to ask?").setRequired(true).setMaxLength(1800))
     .addBooleanOption(option => option.setName("ephemeral").setDescription("Only show the response to you (default: no)")),
   new SlashCommandBuilder()
+    .setName("summarize")
+    .setDescription("Summarize recent messages in this channel")
+    .addStringOption(option => option.setName("length").setDescription("How detailed the summary should be").setRequired(false).addChoices({ name: "Short", value: "short" }, { name: "Balanced", value: "balanced" }, { name: "Detailed", value: "detailed" }))
+    .addIntegerOption(option => option.setName("messages").setDescription("How many recent messages to review (10-80)").setMinValue(10).setMaxValue(80))
+    .addBooleanOption(option => option.setName("ephemeral").setDescription("Only show the summary to you (default: yes)")),
+  new SlashCommandBuilder()
+    .setName("catchup")
+    .setDescription("Catch up on messages since your previous catch-up in this channel")
+    .addStringOption(option => option.setName("length").setDescription("How detailed the catch-up should be").setRequired(false).addChoices({ name: "Short", value: "short" }, { name: "Balanced", value: "balanced" }, { name: "Detailed", value: "detailed" }))
+    .addIntegerOption(option => option.setName("messages").setDescription("Maximum messages to review (10-80)").setMinValue(10).setMaxValue(80))
+    .addBooleanOption(option => option.setName("ephemeral").setDescription("Only show the catch-up to you (default: yes)")),
+  new SlashCommandBuilder()
     .setName("ping")
     .setDescription("Check Wolfie's response time and Discord gateway latency")
     .addBooleanOption(option => option.setName("ephemeral").setDescription("Only show the result to you (default: no)")),
